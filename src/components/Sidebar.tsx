@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Calendar, Users, MessageSquare, LayoutDashboard, Image, Heart, Wallet, Shield, BarChart3, User, Mountain, ClipboardList } from "lucide-react";
+import { Calendar, Users, MessageSquare, LayoutDashboard, Image, Heart, Wallet, Shield, BarChart3, User, Mountain, ClipboardList, BellRing } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import NotificationBell from "@/components/NotificationBell";
@@ -17,6 +17,7 @@ interface SidebarProps {
 const allNavItems = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "calendar", label: "Calendar", icon: Calendar },
+  { id: "reminders", label: "Reminder", icon: BellRing },
   { id: "staff", label: "Staff", icon: Users },
   { id: "gallery", label: "Gallery", icon: Image },
   { id: "retreats", label: "Office Retreats", icon: Mountain },

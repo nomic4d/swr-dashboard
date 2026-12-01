@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { dismissReminder, loadUpcomingReminders } from "@/lib/reminders";
+import { isEventReminderOn, loadReminderSettings, REMINDER_SETTINGS_EVENT, type ReminderSettings } from "@/lib/reminderSettings";
+import { useAuth } from "@/hooks/useAuth";
 import { Bell, X } from "lucide-react";
 import { toast } from "sonner";
 import { format, isSameDay } from "date-fns";
@@ -13,7 +15,16 @@ import { cn } from "@/lib/utils";
 
 const NotificationBell = () => {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [toasted, setToasted] = useState<Set<string>>(new Set());
+  const [settings, setSettings] = useState<ReminderSettings>(() => loadReminderSettings(user?.id));
+
+  useEffect(() => {
+    setSettings(loadReminderSettings(user?.id));
+    const sync = () => setSettings(loadReminderSettings(user?.id));
+    window.addEventListener(REMINDER_SETTINGS_EVENT, sync);
+    return () => window.removeEventListener(REMINDER_SETTINGS_EVENT, sync);
+  }, [user?.id]);
 
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
@@ -21,7 +32,7 @@ const NotificationBell = () => {
     refetchInterval: 30000, // check every 30s
   });
 
-  const upcomingReminders = reminders;
+  const upcomingReminders = reminders.filter((reminder) => isEventReminderOn(settings, reminder.event_id));
   const activeCount = upcomingReminders.length;
 
   const handleDismiss = (id: string) => {
@@ -31,7 +42,12 @@ const NotificationBell = () => {
   };
 
   useEffect(() => {
-    upcomingReminders.forEach((reminder) => {
+    reminders.forEach((reminder) => {
+      const visible = settings.popup && isEventReminderOn(settings, reminder.event_id);
+      if (!visible) {
+        toast.dismiss(reminder.id);
+        return;
+      }
       if (toasted.has(reminder.id)) return;
       const event = reminder.events as { title: string; month: string; event_date: string | null } | null;
       toast.warning(`🔔 Reminder: ${event?.title || "Event"}`, {
@@ -42,7 +58,7 @@ const NotificationBell = () => {
       });
       setToasted((prev) => new Set(prev).add(reminder.id));
     });
-  }, [upcomingReminders, toasted]);
+  }, [reminders, toasted, settings]);
 
   const isTodayReminder = (reminder: { reminder_date: string; events?: { event_date?: string | null } | null }) => {
     const now = new Date();

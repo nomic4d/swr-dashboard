@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import DashboardView from "@/components/DashboardView";
 import CalendarView from "@/components/CalendarView";
+import ReminderSettingsView from "@/components/ReminderSettingsView";
 import StaffView from "@/components/StaffView";
 import MessagesView from "@/components/MessagesView";
 import GalleryView from "@/components/GalleryView";
@@ -45,7 +46,7 @@ const Index = () => {
   const { user, signOut, loading } = useAuth();
   const role = getPortalRole(user?.email, (user as any)?.user_metadata?.role);
   const initials = (user?.email || "U").split("@")[0].slice(0, 2).toUpperCase();
-  const pageTitles: Record<string, string> = { dashboard: "Dashboard", calendar: "Calendar", staff: "Staff", gallery: "Gallery", retreats: "Office Retreats", contributors: "Contributors", budget: "Budget", profile: "Profile", messages: "Messages" };
+  const pageTitles: Record<string, string> = { dashboard: "Dashboard", calendar: "Calendar", reminders: "Reminder", staff: "Staff", gallery: "Gallery", retreats: "Office Retreats", contributors: "Contributors", budget: "Budget", profile: "Profile", messages: "Messages" };
   const sectionHeader = activeTab === "gallery" ? galleryHeader : activeTab === "retreats" ? retreatHeader : null;
 
   useEffect(() => {
@@ -158,6 +159,7 @@ const Index = () => {
         <div className="flex min-h-0 flex-1 flex-col">
         {activeTab === "dashboard" && <DashboardView />}
         {activeTab === "calendar" && <CalendarView />}
+        {activeTab === "reminders" && <ReminderSettingsView />}
         {activeTab === "staff" && canAccessManager(role) && <ErrorBoundary><StaffView /></ErrorBoundary>}
         {activeTab === "gallery" && <GalleryView onHeaderChange={setGalleryHeader} />}
         {activeTab === "retreats" && <GalleryView library="retreats" onHeaderChange={setRetreatHeader} />}
