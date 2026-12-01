@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { Plus, Send, Clock, CheckCircle, XCircle, MessageCircle, Phone, Mail, Bell } from "lucide-react";
-import { format, isPast, isSameDay } from "date-fns";
+import { format, isSameDay } from "date-fns";
+import { deletePastReminders } from "@/lib/reminders";
 import { restrictedKeywords } from "./CalendarView";
 import EmailPanel from "./EmailAllDialog";
 import { useAuth } from "@/hooks/useAuth";
@@ -60,7 +61,12 @@ const MessagesView = () => {
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("reminders").select("*, events(title, month, event_date)").order("reminder_date", { ascending: false });
+      await deletePastReminders();
+      const { data, error } = await supabase
+        .from("reminders")
+        .select("*, events(title, month, event_date)")
+        .gte("reminder_date", new Date().toISOString())
+        .order("reminder_date", { ascending: true });
       if (error) throw error;
       return data;
     },
@@ -195,7 +201,6 @@ const MessagesView = () => {
             const event = reminder.events as { title: string; month: string; event_date: string | null } | null;
             const eventDate = event?.event_date ? String(event.event_date).slice(0, 10) : "";
             const today = (eventDate && isSameDay(new Date(`${eventDate}T12:00:00`), new Date())) || isSameDay(new Date(reminder.reminder_date), new Date());
-            const due = isPast(new Date(reminder.reminder_date));
             return (
               <div key={reminder.id} className={`rounded-xl p-5 animate-slide-up ${today ? "bg-pink-400 text-white" : "glass-card"}`} style={{ animationDelay: `${index * 40}ms` }}>
                 <div className="flex items-start gap-4">
@@ -205,8 +210,8 @@ const MessagesView = () => {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className={`font-medium ${today ? "text-white" : "text-foreground"}`}>{event?.title || "Message"}</h3>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${today ? "bg-white/20 text-white" : due ? "bg-warning/10 text-warning" : "bg-muted text-muted-foreground"}`}>
-                        {today ? "TODAY" : due ? "From manager" : "Upcoming"}
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${today ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"}`}>
+                        {today ? "TODAY" : "Upcoming"}
                       </span>
                     </div>
                     <p className={`text-sm mt-1 whitespace-pre-line ${today ? "text-white/90" : "text-muted-foreground"}`}>{reminder.message}</p>

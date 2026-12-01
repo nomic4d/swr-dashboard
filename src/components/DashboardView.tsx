@@ -10,6 +10,7 @@ import { restrictedKeywords, themeForEvent, eventPhoto, eventPhotoPosition } fro
 import CalendarEventModal from "./CalendarEventModal";
 import { applyEventSchedule } from "./calendarUtils";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
+import { deletePastReminders } from "@/lib/reminders";
 
 const DashboardView = () => {
   const { user } = useAuth();
@@ -34,7 +35,8 @@ const DashboardView = () => {
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("reminders").select("*");
+      await deletePastReminders();
+      const { data, error } = await supabase.from("reminders").select("*").gte("reminder_date", new Date().toISOString());
       if (error) throw error;
       return data;
     },
@@ -73,7 +75,7 @@ const DashboardView = () => {
 
   const upcomingEvents = events.filter(e => e.event_date && isFuture(new Date(e.event_date)));
 
-  const pendingReminders = reminders.filter(r => r.status === "pending");
+  const pendingReminders = reminders.filter(r => r.status === "pending" && new Date(r.reminder_date) >= new Date());
 
   const stats = [
     {
