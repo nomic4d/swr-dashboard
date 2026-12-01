@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { dismissReminder, loadUpcomingReminders } from "@/lib/reminders";
 import { Bell, X } from "lucide-react";
+import { toast } from "sonner";
 import { format, isSameDay } from "date-fns";
 import {
   Popover,
@@ -11,6 +13,7 @@ import { cn } from "@/lib/utils";
 
 const NotificationBell = () => {
   const queryClient = useQueryClient();
+  const [toasted, setToasted] = useState<Set<string>>(new Set());
 
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
@@ -23,8 +26,23 @@ const NotificationBell = () => {
 
   const handleDismiss = (id: string) => {
     dismissReminder(id);
+    toast.dismiss(id);
     queryClient.invalidateQueries({ queryKey: ["reminders"] });
   };
+
+  useEffect(() => {
+    upcomingReminders.forEach((reminder) => {
+      if (toasted.has(reminder.id)) return;
+      const event = reminder.events as { title: string; month: string; event_date: string | null } | null;
+      toast.warning(`🔔 Reminder: ${event?.title || "Event"}`, {
+        id: reminder.id,
+        description: reminder.message,
+        duration: 10000,
+        position: "bottom-center",
+      });
+      setToasted((prev) => new Set(prev).add(reminder.id));
+    });
+  }, [upcomingReminders, toasted]);
 
   const isTodayReminder = (reminder: { reminder_date: string; events?: { event_date?: string | null } | null }) => {
     const now = new Date();
