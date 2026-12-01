@@ -1,8 +1,6 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { deletePastReminders } from "@/lib/reminders";
-import { Bell } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { dismissReminder, loadUpcomingReminders } from "@/lib/reminders";
+import { Bell, X } from "lucide-react";
 import { format, isSameDay } from "date-fns";
 import {
   Popover,
@@ -12,30 +10,20 @@ import {
 import { cn } from "@/lib/utils";
 
 const NotificationBell = () => {
-  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const queryClient = useQueryClient();
 
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
-    queryFn: async () => {
-      await deletePastReminders();
-      const { data, error } = await supabase
-        .from("reminders")
-        .select("*, events(title, month, event_date)")
-        .eq("status", "pending")
-        .gte("reminder_date", new Date().toISOString())
-        .order("reminder_date", { ascending: true });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () => loadUpcomingReminders(true),
     refetchInterval: 30000, // check every 30s
   });
 
-  const upcomingReminders = reminders.filter((r) => !dismissed.has(r.id));
-
+  const upcomingReminders = reminders;
   const activeCount = upcomingReminders.length;
 
   const handleDismiss = (id: string) => {
-    setDismissed((prev) => new Set(prev).add(id));
+    dismissReminder(id);
+    queryClient.invalidateQueries({ queryKey: ["reminders"] });
   };
 
   const isTodayReminder = (reminder: { reminder_date: string; events?: { event_date?: string | null } | null }) => {
@@ -87,10 +75,12 @@ const NotificationBell = () => {
                         </p>
                       </div>
                       <button
+                        type="button"
+                        aria-label="Close reminder"
                         onClick={() => handleDismiss(r.id)}
-                        className={cn("text-[10px] shrink-0 mt-0.5", today ? "text-white hover:text-white/80" : "text-muted-foreground hover:text-foreground")}
+                        className={cn("shrink-0 rounded-full p-1", today ? "text-white hover:bg-white/20" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
                       >
-                        ✕
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>

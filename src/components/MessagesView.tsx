@@ -6,9 +6,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Plus, Send, Clock, CheckCircle, XCircle, MessageCircle, Phone, Mail, Bell } from "lucide-react";
+import { Plus, Send, Clock, CheckCircle, XCircle, MessageCircle, Phone, Mail, Bell, X } from "lucide-react";
 import { format, isSameDay } from "date-fns";
-import { deletePastReminders } from "@/lib/reminders";
+import { dismissReminder, loadUpcomingReminders } from "@/lib/reminders";
 import { restrictedKeywords } from "./CalendarView";
 import EmailPanel from "./EmailAllDialog";
 import { useAuth } from "@/hooks/useAuth";
@@ -60,16 +60,7 @@ const MessagesView = () => {
 
   const { data: reminders = [] } = useQuery({
     queryKey: ["reminders"],
-    queryFn: async () => {
-      await deletePastReminders();
-      const { data, error } = await supabase
-        .from("reminders")
-        .select("*, events(title, month, event_date)")
-        .gte("reminder_date", new Date().toISOString())
-        .order("reminder_date", { ascending: true });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () => loadUpcomingReminders(false),
   });
 
   const { data: staffTable = [] } = useQuery({
@@ -142,6 +133,11 @@ const MessagesView = () => {
     onError: () => toast.error("Failed to schedule reminder"),
   });
 
+  const closeReminder = (id: string) => {
+    dismissReminder(id);
+    queryClient.invalidateQueries({ queryKey: ["reminders"] });
+  };
+
   const markSent = useMutation({
     mutationFn: async (id: string) => {
       const { error } = await supabase.from("reminders").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", id);
@@ -208,11 +204,21 @@ const MessagesView = () => {
                     <Bell className="h-5 w-5" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className={`font-medium ${today ? "text-white" : "text-foreground"}`}>{event?.title || "Message"}</h3>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${today ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"}`}>
-                        {today ? "TODAY" : "Upcoming"}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className={`font-medium ${today ? "text-white" : "text-foreground"}`}>{event?.title || "Message"}</h3>
+                        <span className={`text-xs px-2 py-0.5 rounded-full ${today ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"}`}>
+                          {today ? "TODAY" : "Upcoming"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Close reminder"
+                        onClick={() => closeReminder(reminder.id)}
+                        className={`shrink-0 rounded-full p-1 ${today ? "text-white hover:bg-white/20" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
                     <p className={`text-sm mt-1 whitespace-pre-line ${today ? "text-white/90" : "text-muted-foreground"}`}>{reminder.message}</p>
                     <p className={`text-xs mt-2 ${today ? "text-white" : "text-muted-foreground"}`}>
@@ -357,13 +363,23 @@ const MessagesView = () => {
               <div className="flex items-start gap-4">
                 <div className={`p-2 rounded-lg bg-muted ${statusColor}`}><StatusIcon className="h-5 w-5" /></div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-medium text-foreground">{event?.title || "Unknown Event"}</h3>
-                    <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${
-                      reminder.status === "pending" ? "bg-warning/10 text-warning" :
-                      reminder.status === "sent" ? "bg-success/10 text-success" :
-                      "bg-destructive/10 text-destructive"
-                    }`}>{reminder.status}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-medium text-foreground">{event?.title || "Unknown Event"}</h3>
+                      <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${
+                        reminder.status === "pending" ? "bg-warning/10 text-warning" :
+                        reminder.status === "sent" ? "bg-success/10 text-success" :
+                        "bg-destructive/10 text-destructive"
+                      }`}>{reminder.status}</span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close reminder"
+                      onClick={() => closeReminder(reminder.id)}
+                      className="shrink-0 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
                   <p className="text-sm text-muted-foreground mt-1 whitespace-pre-line">{reminder.message}</p>
                   <p className="text-xs text-muted-foreground mt-2">Scheduled: {format(new Date(reminder.reminder_date), "PPP 'at' p")}</p>
