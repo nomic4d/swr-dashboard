@@ -45,6 +45,50 @@ async function sendAsAsifOutlook(subject: string, body: string, to: string[]) {
   return String(result.from || "asif@adb.org");
 }
 
+function downloadAsifOutlookFile(subject: string, body: string, to: string[]) {
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ subject, body, to }))));
+  const script = `
+$ErrorActionPreference = 'Stop'
+$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))
+$m = $json | ConvertFrom-Json
+$outlook = New-Object -ComObject Outlook.Application
+$acct = $null
+foreach ($a in @($outlook.Session.Accounts)) {
+  if ([string]$a.SmtpAddress -eq 'asif@adb.org') { $acct = $a }
+}
+if (-not $acct) { Write-Host 'Outlook mein asif@adb.org login nahi hai.'; Read-Host 'Enter dabao'; exit 1 }
+$mail = $outlook.CreateItem(0)
+$mail.SendUsingAccount = $acct
+$mail.Subject = [string]$m.subject
+$mail.Body = [string]$m.body
+foreach ($addr in @($m.to)) {
+  $recip = $mail.Recipients.Add([string]$addr)
+  $recip.Type = 1
+}
+[void]$mail.Recipients.ResolveAll()
+$mail.Send()
+Write-Host ('Email ' + $acct.SmtpAddress + ' se chali gayi')
+Start-Sleep -Seconds 2
+`.trim();
+  const bat = [
+    "@echo off",
+    "title Asif email",
+    "powershell -STA -NoProfile -ExecutionPolicy Bypass -Command \"$c = Get-Content -LiteralPath '%~f0' -Raw; $s = $c.Substring($c.IndexOf('::' + 'PS::') + 6); Invoke-Expression $s\"",
+    "goto :eof",
+    "::PS::",
+    script,
+    "",
+  ].join("\r\n");
+  const url = URL.createObjectURL(new Blob([bat], { type: "application/octet-stream" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "Send-Asif-Email.bat";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 const AppInbox = ({ people = [] }: { people?: Person[] }) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -180,9 +224,12 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     } catch (error) {
       setSending(false);
       const message = error instanceof Error ? error.message : "";
-      toast.error(message === "SENDER_OFF"
-        ? "Is Windows par Outlook sender band hai. Neeche wali file chalao, window khuli rakho, phir Send."
-        : (message || "Email nahi gayi"));
+      if (message !== "SENDER_OFF") {
+        toast.error(message || "Email nahi gayi");
+        return;
+      }
+      downloadAsifOutlookFile(subject.trim(), body.trim(), emails);
+      toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se chali jayegi.");
       return;
     }
     await fetch("/api/inbox", {
@@ -255,7 +302,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
               <Send className="h-4 w-4" /> {sending ? "Sending..." : `Send to ${picked.length || "staff"}`}
             </Button>
             <p className="text-xs text-muted-foreground">
-              Asif ke Windows par ek dafa <a className="font-medium text-primary underline" href="/Start-Asif-Outlook-Sender.bat" download>Outlook sender</a> download karke double-click karo. Window khuli rehni chahiye. Phir Send asif@adb.org se jayegi.
+              Send par file download hogi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se jayegi.
             </p>
           </div>
           <div className="rounded-xl border bg-card p-4">
