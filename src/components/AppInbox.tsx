@@ -67,16 +67,12 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     enabled: Boolean(user),
     queryFn: async () => {
       const email = user?.email || "";
-      const managerProfile = await supabase.from("profiles").select("full_name").eq("role", "manager").limit(1).maybeSingle();
-      const mine = email
-        ? await supabase.from("profiles").select("id, full_name").eq("email", email).maybeSingle()
-        : { data: null };
       const staffRow = email
         ? await supabase.from("staff").select("id, name").eq("email", email).maybeSingle()
         : { data: null };
-      const managerName = "Manager";
-      const myName = isManager ? managerName : (staffRow.data?.name || mine.data?.full_name || "Staff");
-      const keys = [staffRow.data?.id, mine.data?.id].filter((value): value is string => Boolean(value));
+      const managerName = "Asif";
+      const myName = isManager ? managerName : (staffRow.data?.name || "Staff");
+      const keys = [staffRow.data?.id].filter((value): value is string => Boolean(value));
       return { managerName, myName, keys };
     },
   });
