@@ -23,6 +23,28 @@ type InboxRow = {
   created_at: string;
 };
 
+const OUTLOOK_SENDER = "http://127.0.0.1:47321/send";
+
+async function sendAsAsifOutlook(subject: string, body: string, to: string[]) {
+  let response: Response;
+  try {
+    response = await fetch(OUTLOOK_SENDER, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subject, body, to }),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new Error("Outlook ne jawab nahi diya. Sender window khuli rakho aur Outlook ka Allow dabao.");
+    }
+    throw new Error("SENDER_OFF");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Outlook ne email nahi bheji");
+  return String(result.from || "asif@adb.org");
+}
+
 const AppInbox = ({ people = [] }: { people?: Person[] }) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -156,18 +178,18 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
       return;
     }
     setSending(true);
-    const mail = await fetch("/api/send-email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject: subject.trim(), body: body.trim(), to: emails }),
-    });
-    const mailResult = await mail.json().catch(() => ({}));
-    if (!mail.ok) {
+    let from = "asif@adb.org";
+    try {
+      from = await sendAsAsifOutlook(subject.trim(), body.trim(), emails);
+    } catch (error) {
       setSending(false);
-      toast.error(mailResult.error || "Email nahi gayi");
+      const message = error instanceof Error ? error.message : "";
+      toast.error(message === "SENDER_OFF"
+        ? "Is Windows par Outlook sender band hai. Neeche wali file chalao, window khuli rakho, phir Send."
+        : (message || "Email nahi gayi"));
       return;
     }
-    const response = await fetch("/api/inbox", {
+    await fetch("/api/inbox", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -176,18 +198,13 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         body: `${subject.trim()}\n\n${body.trim()}`,
         recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
       }),
-    });
-    const result = await response.json().catch(() => ({}));
+    }).catch(() => null);
     setSending(false);
-    if (!response.ok) {
-      toast.error(result.error || "Email gayi, app inbox mein save nahi hui");
-      return;
-    }
     setBody("");
     setPicked([]);
     setBox("inbox");
     queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
-    toast.success(`Asif ki taraf se ${emails.length} email chali gayi`);
+    toast.success(`Email ${from} se ${emails.length} logon ko chali gayi`);
   };
 
   const sendReply = async () => {
@@ -222,7 +239,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         {inboxError && <p className="mt-2 text-sm text-destructive">{inboxError.message}</p>}
         <p className="mt-1 text-sm text-muted-foreground">
           {isManager
-            ? `Right side se select karo. Email unke Outlook ya Gmail mein jayegi. Mac Mail nahi khulega. Sender Asif hai.`
+            ? "Right side se select karo. Email Asif ke Windows Outlook se jayegi, asif@adb.org se."
             : `${identity?.managerName || "Manager"} ke messages yahin hain. Reply seedha unke inbox mein jayega.`}
         </p>
       </div>
@@ -241,6 +258,9 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
             <Button type="button" onClick={sendNew} disabled={sending || !picked.length || !subject.trim() || !body.trim()} className="gap-2">
               <Send className="h-4 w-4" /> {sending ? "Sending..." : `Send to ${picked.length || "staff"}`}
             </Button>
+            <p className="text-xs text-muted-foreground">
+              Asif ke Windows par ek dafa <a className="font-medium text-primary underline" href="/Start-Asif-Outlook-Sender.bat" download>Outlook sender</a> download karke double-click karo. Window khuli rehni chahiye. Phir Send asif@adb.org se jayegi.
+            </p>
           </div>
           <div className="rounded-xl border bg-card p-4">
             <div className="mb-3 space-y-2 border-b pb-3">
