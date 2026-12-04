@@ -144,34 +144,6 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     toast.success(`${name} list mein add ho gaya`);
   };
 
-  const saveMailbox = async () => {
-    if (!mailboxPass.trim()) {
-      toast.error("Mailbox password likho");
-      return;
-    }
-    setSavingMail(true);
-    const response = await fetch("/api/mail-config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        host: "smtp.office365.com",
-        port: 587,
-        user: "asif@adb.org",
-        fromName: "Asif",
-        pass: mailboxPass,
-      }),
-    });
-    const result = await response.json().catch(() => ({}));
-    setSavingMail(false);
-    if (!response.ok) {
-      toast.error(result.error || "Save nahi hua");
-      return;
-    }
-    setMailboxPass("");
-    refetchMail();
-    toast.success("Sender Asif save ho gaya");
-  };
-
   const sendNew = async () => {
     const chosen = list.filter((person) => picked.includes(person.id));
     const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
@@ -264,16 +236,6 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
       {isManager && box === "write" ? (
         <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
           <div className="space-y-3 rounded-xl border bg-card p-4">
-            {!mailSetup?.ready && (
-              <div className="space-y-2 rounded-md border p-3">
-                <p className="text-sm font-medium">Sender: Asif, asif@adb.org</p>
-                <p className="text-xs text-muted-foreground">Ek dafa mailbox password save karo. Phir yahin se email jayegi, koi mail app nahi khulegi.</p>
-                <div className="flex gap-2">
-                  <Input type="password" value={mailboxPass} onChange={(event) => setMailboxPass(event.target.value)} placeholder="Mailbox password" />
-                  <Button type="button" variant="outline" onClick={saveMailbox} disabled={savingMail}>{savingMail ? "Saving..." : "Save"}</Button>
-                </div>
-              </div>
-            )}
             <Input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Subject" />
             <Textarea value={body} onChange={(event) => setBody(event.target.value)} rows={8} placeholder="Message" />
             <Button type="button" onClick={sendNew} disabled={sending || !picked.length || !subject.trim() || !body.trim()} className="gap-2">
