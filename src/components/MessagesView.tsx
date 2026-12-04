@@ -10,7 +10,7 @@ import { Plus, Send, Clock, CheckCircle, XCircle, MessageCircle, Phone, Mail, Be
 import { format, isSameDay } from "date-fns";
 import { dismissReminder, loadUpcomingReminders } from "@/lib/reminders";
 import { restrictedKeywords } from "./CalendarView";
-import EmailPanel from "./EmailAllDialog";
+import AppInbox from "./AppInbox";
 import { useAuth } from "@/hooks/useAuth";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
 
@@ -46,7 +46,7 @@ const MessagesView = () => {
   const [testPhone, setTestPhone] = useState("");
   const [testMessage, setTestMessage] = useState("");
   const [testEventId, setTestEventId] = useState("");
-  const [channel, setChannel] = useState<"email" | "whatsapp">("email");
+  const [channel, setChannel] = useState<"inbox" | "whatsapp">("inbox");
 
   const { data: events = [] } = useQuery({
     queryKey: ["events"],
@@ -84,8 +84,8 @@ const MessagesView = () => {
   });
 
   const staff = useMemo(() => {
-    const staffEmails = new Set((staffTable ?? []).map((s: any) => s.email).filter(Boolean));
-    const fromProfiles = (profiles ?? []).filter((p: any) => !staffEmails.has(p.email)).map((p: any) => ({
+    const staffEmails = new Set((staffTable ?? []).map((s: any) => (s.email || "").toLowerCase()).filter(Boolean));
+    const fromProfiles = (profiles ?? []).filter((p: any) => p.email && !staffEmails.has(String(p.email).toLowerCase())).map((p: any) => ({
       id: p.id,
       name: p.full_name || p.email || "Unknown",
       phone_number: p.phone_number || "N/A",
@@ -188,8 +188,9 @@ const MessagesView = () => {
   if (!canSend) {
     return (
       <div className="space-y-3 animate-fade-in">
+        <AppInbox />
         <div>
-          <h2 className="text-2xl font-light text-foreground/70">Messages</h2>
+          <h2 className="text-2xl font-light text-foreground/70">Reminders</h2>
           <p className="text-muted-foreground text-sm mt-1">Messages and notifications from your manager</p>
         </div>
         <div className="space-y-3">
@@ -245,10 +246,10 @@ const MessagesView = () => {
       <div className="flex gap-2">
         <button
           type="button"
-          onClick={() => setChannel("email")}
-          className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${channel === "email" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}
+          onClick={() => setChannel("inbox")}
+          className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${channel === "inbox" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}
         >
-          <Mail className="h-4 w-4" /> Email
+          <Mail className="h-4 w-4" /> Inbox
         </button>
         <button
           type="button"
@@ -258,7 +259,7 @@ const MessagesView = () => {
           <MessageCircle className="h-4 w-4" /> WhatsApp
         </button>
       </div>
-      {channel === "email" ? <EmailPanel recipients={staff} events={events} /> : (
+      {channel === "inbox" ? <AppInbox people={staff.map((person) => ({ id: person.id, name: person.name, email: person.email }))} /> : (
       <>
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>

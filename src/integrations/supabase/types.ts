@@ -168,6 +168,42 @@ export type Database = {
         }
         Relationships: []
       }
+      inbox_messages: {
+        Row: {
+          author_name: string
+          author_role: string
+          body: string
+          conversation_id: string
+          created_at: string
+          id: string
+          read_at: string | null
+          recipient_key: string
+          staff_name: string
+        }
+        Insert: {
+          author_name: string
+          author_role: string
+          body: string
+          conversation_id: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          recipient_key: string
+          staff_name: string
+        }
+        Update: {
+          author_name?: string
+          author_role?: string
+          body?: string
+          conversation_id?: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          recipient_key?: string
+          staff_name?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
