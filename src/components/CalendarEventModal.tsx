@@ -98,11 +98,11 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
     const name = newName.trim();
     const email = newEmail.trim();
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      toast.error("Naam aur sahi email likho");
+      toast.error("Enter a name and a valid email");
       return;
     }
     if (members.some((person) => person.email?.toLowerCase() === email.toLowerCase())) {
-      toast.error("Yeh user pehle se list mein hai");
+      toast.error("This user is already in the list");
       return;
     }
     setAdding(true);
@@ -114,7 +114,7 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
     }).select("id, name, email").single();
     setAdding(false);
     if (error || !data) {
-      toast.error(error?.message || "User add nahi hua");
+      toast.error(error?.message || "Could not add the user");
       return;
     }
     setAdded((current) => [...current, data]);
@@ -122,18 +122,18 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
     setNewName("");
     setNewEmail("");
     queryClient.invalidateQueries({ queryKey: ["staff"] });
-    toast.success(`${name} list mein add ho gaya`);
+    toast.success(`${name} was added to the list`);
   };
 
   const sendNotice = async () => {
     const chosen = members.filter((person) => picked.includes(person.id));
     const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
     if (!chosen.length) {
-      toast.error("Member select karo");
+      toast.error("Select at least one member");
       return;
     }
     if (!emails.length) {
-      toast.error("Select kiye hue logon ke paas email nahi hai");
+      toast.error("The selected people do not have an email address");
       return;
     }
     const subject = `Calendar: ${(form.title || event?.title || "Event").trim()}`;
@@ -159,16 +159,16 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
           recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
         }),
       }).catch(() => null);
-      toast.success(`Notification ${from} se ${emails.length} members ko chali gayi`);
+      toast.success(`Notification sent from ${from} to ${emails.length} members`);
       setMembersOpen(false);
       setPicked([]);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       if (message !== "SENDER_OFF") {
-        toast.error(message || "Email nahi gayi");
+        toast.error(message || "The email was not sent");
       } else {
         downloadAsifOutlookFile(subject, body, emails);
-        toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo.");
+        toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file.");
         setMembersOpen(false);
       }
     } finally {

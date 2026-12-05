@@ -27,7 +27,7 @@ const sendMail = (subject: string, body: string, to: string[]) =>
         if candidate contains "@" and fromAddress is "" then set fromAddress to candidate
       end try
     end repeat
-    if fromAddress is "" then error "Is computer par koi mailbox nahi mila"
+    if fromAddress is "" then error "No mailbox was found on this computer"
     set msg to make new outgoing message with properties {visible:false, subject:theSubject, content:theBody, sender:fromName & " <" & fromAddress & ">"}
     tell msg
       repeat with i from 4 to (count of argv)
@@ -35,7 +35,7 @@ const sendMail = (subject: string, body: string, to: string[]) =>
           make new to recipient at end of to recipients with properties {address:(item i of argv)}
         end if
       end repeat
-      if (count of to recipients) is 0 then error "Staff select karo"
+      if (count of to recipients) is 0 then error "Select at least one staff member"
       delay 1
       send
     end tell
@@ -110,7 +110,7 @@ const localInbox = (): Plugin => ({
               .map((person: { id?: unknown; name?: unknown }) => ({ id: String(person.id || "").trim(), name: String(person.name || "").trim() }))
               .filter((person: { id: string; name: string }) => person.id && person.name);
             if (!text || !people.length) {
-              send(400, { error: "Message aur staff chahiye." });
+              send(400, { error: "A message and at least one staff member are required." });
               return;
             }
             people.forEach((person: { id: string; name: string }) => {
@@ -135,7 +135,7 @@ const localInbox = (): Plugin => ({
             const conversationId = String(payload.conversationId || "");
             const existing = rows.find((row) => row.conversation_id === conversationId);
             if (!text || !existing) {
-              send(400, { error: "Reply ke liye conversation chahiye." });
+              send(400, { error: "A conversation is required to reply." });
               return;
             }
             const authorRole = payload.authorRole === "manager" ? "manager" : "staff";
@@ -179,7 +179,7 @@ const localInbox = (): Plugin => ({
           }
           send(400, { error: "Unknown action" });
         } catch (error) {
-          send(500, { error: error instanceof Error ? error.message : "Inbox save nahi hui" });
+          send(500, { error: error instanceof Error ? error.message : "Could not save the inbox" });
         }
       });
     });
@@ -214,7 +214,7 @@ const localMail = (): Plugin => ({
         if (!subject || !body || !to.length || to.length > 120) {
           res.statusCode = 400;
           res.setHeader("Content-Type", "application/json");
-          res.end(JSON.stringify({ error: "Subject, message, aur kam az kam ek email chahiye." }));
+          res.end(JSON.stringify({ error: "A subject, a message, and at least one email are required." }));
           return;
         }
         const from = await sendMail(subject, body, to);
@@ -223,7 +223,7 @@ const localMail = (): Plugin => ({
       } catch (error) {
         res.statusCode = 500;
         res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ error: error instanceof Error ? error.message : "Email nahi gayi" }));
+        res.end(JSON.stringify({ error: error instanceof Error ? error.message : "The email was not sent" }));
       }
     });
   },

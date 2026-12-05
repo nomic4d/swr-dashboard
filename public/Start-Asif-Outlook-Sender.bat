@@ -1,9 +1,9 @@
 @echo off
 title Asif Outlook Sender
-echo Outlook sender start ho raha hai. Is window ko band mat karo.
+echo Starting the Outlook sender. Do not close this window.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://prm-swr.pages.dev/asif-outlook-sender.ps1' -OutFile ($env:TEMP + '\asif-outlook-sender.ps1')"
 if errorlevel 1 (
-  echo File download nahi hui.
+  echo The file did not download.
   pause
   exit /b 1
 )

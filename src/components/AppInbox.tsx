@@ -63,7 +63,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     queryFn: async () => {
       const response = await fetch("/api/inbox");
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Inbox nahi khula");
+      if (!response.ok) throw new Error(result.error || "Could not open the inbox");
       const rows = (result.messages || []) as InboxRow[];
       if (isManager) return rows;
       const keys = new Set(identity?.keys || []);
@@ -118,11 +118,11 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     const name = newName.trim();
     const email = newEmail.trim();
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      toast.error("Naam aur sahi email likho");
+      toast.error("Enter a name and a valid email");
       return;
     }
     if (list.some((person) => person.email?.toLowerCase() === email.toLowerCase())) {
-      toast.error("Yeh user pehle se list mein hai");
+      toast.error("This user is already in the list");
       return;
     }
     setAdding(true);
@@ -134,7 +134,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     }).select("id, name, email").single();
     setAdding(false);
     if (error || !data) {
-      toast.error(error?.message || "User add nahi hua");
+      toast.error(error?.message || "Could not add the user");
       return;
     }
     setAdded((current) => [...current, data]);
@@ -142,18 +142,18 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     setNewName("");
     setNewEmail("");
     queryClient.invalidateQueries({ queryKey: ["staff"] });
-    toast.success(`${name} list mein add ho gaya`);
+    toast.success(`${name} was added to the list`);
   };
 
   const sendNew = async () => {
     const chosen = list.filter((person) => picked.includes(person.id));
     const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
     if (!subject.trim() || !body.trim() || !chosen.length) {
-      toast.error("Message likho aur staff select karo");
+      toast.error("Write a message and select staff");
       return;
     }
     if (!emails.length) {
-      toast.error("Select kiye hue logon ke paas email nahi hai");
+      toast.error("The selected people do not have an email address");
       return;
     }
     setSending(true);
@@ -164,11 +164,11 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
       setSending(false);
       const message = error instanceof Error ? error.message : "";
       if (message !== "SENDER_OFF") {
-        toast.error(message || "Email nahi gayi");
+        toast.error(message || "The email was not sent");
         return;
       }
       downloadAsifOutlookFile(subject.trim(), body.trim(), emails);
-      toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se chali jayegi.");
+      toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file. The email will be sent from asif@adb.org.");
       return;
     }
     await fetch("/api/inbox", {
@@ -186,7 +186,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     setPicked([]);
     setBox("sent");
     queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
-    toast.success(`Email ${from} se ${emails.length} logon ko chali gayi`);
+    toast.success(`Email sent from ${from} to ${emails.length} people`);
   };
 
   const sendReply = async () => {
@@ -206,12 +206,12 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     const result = await response.json().catch(() => ({}));
     setSending(false);
     if (!response.ok) {
-      toast.error(result.error || "Reply nahi gayi");
+      toast.error(result.error || "The reply was not sent");
       return;
     }
     setReply("");
     queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
-    toast.success(isManager ? "Reply chali gayi" : "Reply manager ke inbox mein chali gayi");
+    toast.success(isManager ? "Reply sent" : "Reply sent to the manager's inbox");
   };
 
   const removeMessages = async (payload: { id?: string; conversationId?: string; all?: boolean }) => {
@@ -222,11 +222,11 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      toast.error(result.error || "Delete nahi hua");
+      toast.error(result.error || "Could not delete");
       return;
     }
     queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
-    toast.success(payload.all ? "Saare messages delete ho gaye" : "Message delete ho gaya");
+    toast.success(payload.all ? "All messages were deleted" : "Message deleted");
   };
 
   return (
@@ -236,8 +236,8 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         {inboxError && <p className="mt-2 text-sm text-destructive">{inboxError.message}</p>}
         <p className="mt-1 text-sm text-muted-foreground">
           {isManager
-            ? "Right side se select karo. Email Asif ke Windows Outlook se jayegi, asif@adb.org se."
-            : `${identity?.managerName || "Manager"} ke messages yahin hain. Reply seedha unke inbox mein jayega.`}
+            ? "Select people on the right. The email is sent from Asif's Windows Outlook, from asif@adb.org."
+            : `Messages from ${identity?.managerName || "Manager"} are here. Your reply goes straight to their inbox.`}
         </p>
       </div>
       {isManager && (
@@ -257,7 +257,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
               <Send className="h-4 w-4" /> {sending ? "Sending..." : `Send to ${picked.length || "staff"}`}
             </Button>
             <p className="text-xs text-muted-foreground">
-              Send par file download hogi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se jayegi.
+              Send downloads a file. On Asif's Windows PC, double-click that file. The email is sent from asif@adb.org.
             </p>
           </div>
           <div className="rounded-xl border bg-card p-4">
@@ -302,7 +302,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         <div className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr]">
           <div className="max-h-[560px] space-y-1.5 overflow-y-auto rounded-xl border bg-card p-3">
             {isManager && messages.length > 0 && (
-              <button type="button" className="mb-1 w-full rounded-md px-2 py-1 text-left text-xs font-medium text-destructive hover:bg-destructive/10" onClick={() => { if (window.confirm("Saare messages delete karun?")) removeMessages({ all: true }); }}>
+              <button type="button" className="mb-1 w-full rounded-md px-2 py-1 text-left text-xs font-medium text-destructive hover:bg-destructive/10" onClick={() => { if (window.confirm("Delete all messages?")) removeMessages({ all: true }); }}>
                 Delete all
               </button>
             )}
@@ -325,7 +325,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
                 </div>
               );
             })}
-            {visibleThreads.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{box === "sent" ? "Koi sent message nahi." : isManager ? "Abhi koi reply nahi." : "Abhi koi message nahi."}</p>}
+            {visibleThreads.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{box === "sent" ? "No sent messages." : isManager ? "No replies yet." : "No messages yet."}</p>}
           </div>
           <div className="flex min-h-[360px] flex-col rounded-xl border bg-card p-4">
             {openThread ? (
@@ -355,7 +355,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
                 </div>
               </>
             ) : (
-              <p className="m-auto text-sm text-muted-foreground">Koi conversation nahi.</p>
+              <p className="m-auto text-sm text-muted-foreground">No conversation selected.</p>
             )}
           </div>
         </div>

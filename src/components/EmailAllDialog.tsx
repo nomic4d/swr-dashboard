@@ -43,12 +43,12 @@ const EmailPanel = ({ recipients, events = [] }: { recipients: Recipient[]; even
   const send = async () => {
     const chosen = withEmail.filter((person) => picked.includes(person.id));
     if (!subject.trim() || !body.trim()) {
-      toast.error("Subject aur message likho");
+      toast.error("Enter a subject and a message");
       return;
     }
     const emails = [...new Set(chosen.map((person) => person.email!.trim()))];
     if (!emails.length) {
-      toast.error("Staff list se log select karo");
+      toast.error("Select people from the staff list");
       return;
     }
     setSending(true);
@@ -59,10 +59,10 @@ const EmailPanel = ({ recipients, events = [] }: { recipients: Recipient[]; even
         body: JSON.stringify({ subject: subject.trim(), body, to: emails }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Email nahi gayi");
-      toast.success(`${senderLabel} se ${emails.length} staff ko message chala gaya`);
+      if (!response.ok) throw new Error(result.error || "The email was not sent");
+      toast.success(`Message sent from ${senderLabel} to ${emails.length} staff`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Email nahi gayi");
+      toast.error(error instanceof Error ? error.message : "The email was not sent");
     } finally {
       setSending(false);
     }
@@ -76,7 +76,7 @@ const EmailPanel = ({ recipients, events = [] }: { recipients: Recipient[]; even
       <div className="space-y-3 rounded-xl border bg-card p-4">
         <div>
           <h2 className="text-2xl font-bold text-foreground">Email</h2>
-          <p className="mt-1 text-sm text-muted-foreground">From: {senderLabel}. Jo yahan likho ge wahi staff ko jayega. Select all par poori SWR list.</p>
+          <p className="mt-1 text-sm text-muted-foreground">From: {senderLabel}. What you write here is what staff will receive. Select all includes the full SWR list.</p>
         </div>
         {events.length > 0 && (
           <select

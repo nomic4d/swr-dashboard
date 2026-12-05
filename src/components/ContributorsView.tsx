@@ -287,7 +287,7 @@ const ContributorsView = () => {
 
   const openMembers = () => {
     if (!form.title.trim() || !form.description.trim()) {
-      toast.error("Title aur description likho");
+      toast.error("Enter a title and a description");
       return;
     }
     setMembersOpen(true);
@@ -297,11 +297,11 @@ const ContributorsView = () => {
     const name = newName.trim();
     const email = newEmail.trim();
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      toast.error("Naam aur sahi email likho");
+      toast.error("Enter a name and a valid email");
       return;
     }
     if (members.some((person) => person.email?.toLowerCase() === email.toLowerCase())) {
-      toast.error("Yeh user pehle se list mein hai");
+      toast.error("This user is already in the list");
       return;
     }
     setAdding(true);
@@ -313,7 +313,7 @@ const ContributorsView = () => {
     }).select("id, name, email").single();
     setAdding(false);
     if (error || !data) {
-      toast.error(error?.message || "User add nahi hua");
+      toast.error(error?.message || "Could not add the user");
       return;
     }
     setAdded((current) => [...current, data]);
@@ -321,7 +321,7 @@ const ContributorsView = () => {
     setNewName("");
     setNewEmail("");
     queryClient.invalidateQueries({ queryKey: ["staff"] });
-    toast.success(`${name} list mein add ho gaya`);
+    toast.success(`${name} was added to the list`);
   };
 
   const sendCampaign = async () => {
@@ -329,11 +329,11 @@ const ContributorsView = () => {
     const chosen = members.filter((person) => picked.includes(person.id));
     const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
     if (!chosen.length) {
-      toast.error("Member select karo");
+      toast.error("Select at least one member");
       return;
     }
     if (!emails.length) {
-      toast.error("Select kiye hue logon ke paas email nahi hai");
+      toast.error("The selected people do not have an email address");
       return;
     }
     const subject = form.title.trim();
@@ -374,12 +374,12 @@ const ContributorsView = () => {
             recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
           }),
         }).catch(() => null);
-        toast.success(`Campaign ${from} se ${emails.length} members ko chali gayi`);
+        toast.success(`Campaign sent from ${from} to ${emails.length} members`);
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         if (message !== "SENDER_OFF") throw error;
         downloadAsifOutlookFile(subject, body, emails);
-        toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se chali jayegi.");
+        toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file. The email will be sent from asif@adb.org.");
       }
       setForm(emptyForm);
       closeCampaign(false);
@@ -442,7 +442,7 @@ const ContributorsView = () => {
     }).select("id, title").single();
     setBusy(false);
     if (error || !data) {
-      toast.error(error?.message || "Campaign nahi bani");
+      toast.error(error?.message || "Could not create the campaign");
       return;
     }
     queryClient.invalidateQueries({ queryKey: ["campaigns"] });
@@ -584,7 +584,7 @@ const ContributorsView = () => {
                           </label>
                         );
                       })}
-                      {members.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">Abhi koi member nahi.</p>}
+                      {members.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No members yet.</p>}
                     </div>
                     <div className="border-t bg-gray-100 p-3">
                       <Button
@@ -807,7 +807,7 @@ const ContributorsView = () => {
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">{recordCategory} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
                 {shownCampaigns.length === 0 ? (
-                  <div className="py-16 text-center text-sm text-muted-foreground">Is month is category mein koi contribution nahi.</div>
+                  <div className="py-16 text-center text-sm text-muted-foreground">No contributions in this category for this month.</div>
                 ) : (
                   <div className="mt-3 space-y-3">
                     {shownCampaigns.map(({ campaign, participants }) => {
@@ -841,12 +841,12 @@ const ContributorsView = () => {
             <div className="mt-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950">
               <p className="font-semibold">Note</p>
               {fundingNotes.length === 0 ? (
-                <p className="mt-1">{RECORD_YEAR} mein abhi kisi category mein contribution nahi hua.</p>
+                <p className="mt-1">No contributions in any category for {RECORD_YEAR} yet.</p>
               ) : (
                 <ul className="mt-1 space-y-1">
                   {fundingNotes.map((note) => (
                     <li key={`${note.month}-${note.category}`}>
-                      {RECORD_MONTHS[note.month]} {RECORD_YEAR} mein {note.category} category mein PKR {note.total.toLocaleString()} contribution hua.
+                      In {RECORD_MONTHS[note.month]} {RECORD_YEAR}, the {note.category} category received PKR {note.total.toLocaleString()}.
                     </li>
                   ))}
                 </ul>

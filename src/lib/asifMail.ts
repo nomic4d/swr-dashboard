@@ -11,12 +11,12 @@ export async function sendAsAsifOutlook(subject: string, body: string, to: strin
     });
   } catch (error) {
     if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new Error("Outlook ne jawab nahi diya. Sender window khuli rakho aur Outlook ka Allow dabao.");
+      throw new Error("Outlook did not respond. Keep the sender window open and click Allow in Outlook.");
     }
     throw new Error("SENDER_OFF");
   }
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Outlook ne email nahi bheji");
+  if (!response.ok) throw new Error(result.error || "Outlook did not send the email");
   return String(result.from || "asif@adb.org");
 }
 
@@ -31,7 +31,7 @@ $acct = $null
 foreach ($a in @($outlook.Session.Accounts)) {
   if ([string]$a.SmtpAddress -eq 'asif@adb.org') { $acct = $a }
 }
-if (-not $acct) { Write-Host 'Outlook mein asif@adb.org login nahi hai.'; Read-Host 'Enter dabao'; exit 1 }
+if (-not $acct) { Write-Host 'asif@adb.org is not signed in to Outlook.'; Read-Host 'Press Enter'; exit 1 }
 $mail = $outlook.CreateItem(0)
 $mail.SendUsingAccount = $acct
 $mail.Subject = [string]$m.subject
@@ -42,7 +42,7 @@ foreach ($addr in @($m.to)) {
 }
 [void]$mail.Recipients.ResolveAll()
 $mail.Send()
-Write-Host ('Email ' + $acct.SmtpAddress + ' se chali gayi')
+Write-Host ('Email sent from ' + $acct.SmtpAddress)
 Start-Sleep -Seconds 2
 `.trim();
   const bat = [

@@ -133,7 +133,7 @@ const MessagesView = () => {
     const text = testMessage.trim() || "SWR reminder. Please confirm your attendance.";
     const link = buildWaLink(phone, text);
     if (!link) {
-      toast.error("Ye number WhatsApp pe nahi khulega. 03xx ya +92 likho.");
+      toast.error("This number cannot open WhatsApp. Use 03xx or +92.");
       return;
     }
     const opened = window.open(link, "_blank", "noopener,noreferrer");
@@ -141,14 +141,14 @@ const MessagesView = () => {
       window.location.href = link;
       return;
     }
-    toast.success("WhatsApp khul gaya — wahan Send dabao");
+    toast.success("WhatsApp opened. Press Send there.");
   };
 
   const sendToAll = () => {
     const text = testMessage.trim() || "SWR reminder. Please confirm your attendance.";
     const links = staff.map((s) => buildWaLink(s.phone_number || "", text)).filter(Boolean);
     if (!links.length) {
-      toast.error("Kisi staff ka WhatsApp number nahi hai");
+      toast.error("No staff member has a WhatsApp number");
       return;
     }
     let opened = 0;
@@ -157,12 +157,12 @@ const MessagesView = () => {
       if (tab) opened += 1;
     });
     if (!opened) {
-      toast.error("Browser ne chats block kar di. Is site ke popups allow karo, phir Send to all.");
+      toast.error("The browser blocked the chats. Allow popups for this site, then use Send to all.");
       return;
     }
     toast.success(opened === links.length
-      ? `${opened} staff ki chats khul gayi — har chat mein Send dabao`
-      : `${opened} of ${links.length} chats khuli. Popups allow karke dubara Send to all.`);
+      ? `${opened} staff chats opened. Press Send in each chat.`
+      : `${opened} of ${links.length} chats opened. Allow popups and use Send to all again.`);
   };
 
   if (!canSend) {
@@ -233,8 +233,8 @@ const MessagesView = () => {
         </button>
         <button
           type="button"
-          onClick={() => setChannel("whatsapp")}
-          className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${channel === "whatsapp" ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"}`}
+          onClick={() => toast.message("WhatsApp Business needs to be configured")}
+          className="inline-flex items-center gap-2 rounded-full bg-slate-200 px-4 py-1.5 text-sm font-medium text-slate-400"
         >
           <MessageCircle className="h-4 w-4" /> WhatsApp
         </button>

@@ -26,16 +26,16 @@ function Get-AsifAccount($app) {
 }
 
 function Send-AsifMail([string]$subject, [string]$body, [string[]]$to) {
-  if ($to.Count -lt 1 -or $to.Count -gt 30) { throw "Staff select karo" }
+  if ($to.Count -lt 1 -or $to.Count -gt 30) { throw "Select at least one staff member" }
   $app = Get-Outlook
   $account = Get-AsifAccount $app
-  if (-not $account) { throw "Outlook mein asif@adb.org login nahi hai. Outlook kholo aur usi account se sign in karo." }
+  if (-not $account) { throw "asif@adb.org is not signed in to Outlook. Open Outlook and sign in with that account." }
   $mail = $app.CreateItem(0)
   $mail.SendUsingAccount = $account
   $mail.Subject = $subject
   $mail.Body = $body
   foreach ($addr in $to) {
-    if ($addr -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw "Email theek nahi: $addr" }
+    if ($addr -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw "Invalid email: $addr" }
     $recip = $mail.Recipients.Add($addr)
     $recip.Type = 1
   }
@@ -93,21 +93,21 @@ try {
   $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse("127.0.0.1"), $port)
   $listener.Start()
 } catch {
-  Write-Host "Sender pehle se chal raha hai, ya port $port band hai."
+  Write-Host "The sender is already running, or port $port is blocked."
   Write-Host $_.Exception.Message
-  Read-Host "Enter dabao"
+  Read-Host "Press Enter"
   exit 1
 }
 
-Write-Host "Chal raha hai. Is window ko band mat karo."
-Write-Host "SWR se Send dabane par email $fromWanted se jayegi."
+Write-Host "Running. Do not close this window."
+Write-Host "When you press Send in SWR, the email goes from $fromWanted."
 try {
   $app = Get-Outlook
   $account = Get-AsifAccount $app
-  if ($account) { Write-Host "Outlook account mila: $($account.SmtpAddress)" }
-  else { Write-Host "Outlook khula hai, lekin $fromWanted nahi mila. Outlook mein usi se login karo." }
+  if ($account) { Write-Host "Outlook account found: $($account.SmtpAddress)" }
+  else { Write-Host "Outlook is open, but $fromWanted was not found. Sign in to Outlook with that account." }
 } catch {
-  Write-Host "Outlook nahi khula: $($_.Exception.Message)"
+  Write-Host "Outlook did not open: $($_.Exception.Message)"
 }
 
 while ($true) {
@@ -129,9 +129,9 @@ while ($true) {
       $subject = [string]$payload.subject
       $text = [string]$payload.body
       $to = @($payload.to | ForEach-Object { [string]$_ })
-      if (-not $subject.Trim() -or -not $text.Trim()) { throw "Subject aur message likho" }
+      if (-not $subject.Trim() -or -not $text.Trim()) { throw "Enter a subject and a message" }
       $sentFrom = Send-AsifMail $subject.Trim() $text.Trim() $to
-      Write-Host "Gayi: $sentFrom -> $($to -join ', ')"
+      Write-Host "Sent: $sentFrom -> $($to -join ', ')"
       Write-Http $stream 200 ("{`"ok`":true,`"from`":`"$sentFrom`"}")
     } else {
       Write-Http $stream 400 '{"error":"not found"}'
