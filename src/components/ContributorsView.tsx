@@ -66,6 +66,13 @@ const CAMPAIGN_THUMBS = [
   { match: /poor|needy|underprivileged/i, src: "/campaigns/poor-people.jpg" },
 ];
 
+const donorName = (value?: string | null) => {
+  const name = String(value || "").trim().replace(/\s+/g, " ");
+  if (!name) return "Unknown";
+  const [first, ...rest] = name.split(" ");
+  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
+};
+
 const campaignThumbnail = (campaign: { title?: string | null; category?: string | null; description?: string | null; image_url?: string | null }) => {
   if (campaign.image_url) return campaign.image_url;
   const text = `${campaign.title || ""} ${campaign.category || ""} ${campaign.description || ""}`;
@@ -73,7 +80,7 @@ const campaignThumbnail = (campaign: { title?: string | null; category?: string 
 };
 const AMOUNT_STORE_TITLE = "campaign amount overrides meeting";
 
-type AmountOverride = { raised: number; goal: number };
+type AmountOverride = { raised: number; goal: number; title?: string; description?: string; category?: string; image_url?: string | null };
 
 const readAmountOverrides = async (): Promise<{ id?: string; map: Record<string, AmountOverride> }> => {
   const { data, error } = await supabase
@@ -141,7 +148,7 @@ const ContributorsView = () => {
   const [contribForm, setContribForm] = useState({ name: "", amount: "", note: "" });
   const [editOpen, setEditOpen] = useState(false);
   const [editCampaign, setEditCampaign] = useState<{ id: string; title: string } | null>(null);
-  const [editForm, setEditForm] = useState({ raised: "", goal: "" });
+  const [editForm, setEditForm] = useState({ title: "", description: "", category: "Donation", raised: "", goal: "", image: "", file: null as File | null });
 
   const { data: campaigns = [] } = useQuery({
     queryKey: ["campaigns"],
@@ -157,7 +164,15 @@ const ContributorsView = () => {
       return (data ?? []).map((campaign) => {
         const saved = overrides[campaign.id];
         if (!saved) return campaign;
-        return { ...campaign, raised_amount: saved.raised, goal_amount: saved.goal };
+        return {
+          ...campaign,
+          raised_amount: saved.raised,
+          goal_amount: saved.goal,
+          title: saved.title || campaign.title,
+          description: saved.description || campaign.description,
+          category: saved.category || campaign.category,
+          image_url: saved.image_url || campaign.image_url,
+        };
       });
     },
   });
@@ -449,30 +464,53 @@ const ContributorsView = () => {
     openContribute({ id: data.id, title: data.title });
   };
 
-  const openEditAmounts = (c: { id: string; title: string; raised_amount: number; goal_amount: number | null }) => {
+  const openEditAmounts = (c: { id: string; title: string; description?: string | null; category?: string | null; raised_amount: number; goal_amount: number | null; image_url?: string | null }) => {
     setEditCampaign({ id: c.id, title: c.title });
     setEditForm({
+      title: c.title || "",
+      description: c.description || "",
+      category: c.category || "Donation",
       raised: String(Number(c.raised_amount) || 0),
       goal: String(Number(c.goal_amount) || 0),
+      image: c.image_url || "",
+      file: null,
     });
     setEditOpen(true);
   };
 
   const saveAmounts = async () => {
-    if (!canEditAmounts || !editCampaign) return;
+    if (!canEditAmounts || !editCampaign || !user) return;
     const raised = Number(editForm.raised);
     const goal = Number(editForm.goal);
+    if (!editForm.title.trim() || !editForm.description.trim()) {
+      toast.error("Enter a title and a description");
+      return;
+    }
     if (!Number.isFinite(raised) || raised < 0 || !Number.isFinite(goal) || goal < 0) {
       toast.error("Enter amounts of 0 or more");
       return;
     }
     setBusy(true);
     try {
-      const { data, error } = await supabase
-        .from("campaigns")
-        .update({ raised_amount: raised, goal_amount: goal })
-        .eq("id", editCampaign.id)
-        .select("id");
+      let imageUrl = editForm.image || null;
+      if (editForm.file) {
+        await assertUploadQuota(user.id, editForm.file.size);
+        const ext = editForm.file.name.split(".").pop();
+        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await supabase.storage.from("campaign-images").upload(path, editForm.file);
+        if (error) throw error;
+        await rememberUpload(user.id, editForm.file.size);
+        imageUrl = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
+      }
+      const changes = {
+        title: editForm.title.trim(),
+        description: editForm.description.trim(),
+        category: editForm.category,
+        raised_amount: raised,
+        goal_amount: goal,
+        image_url: imageUrl,
+      };
+      const { data, error } = await supabase.from("campaigns").update(changes).eq("id", editCampaign.id).select("id");
       if (error) throw error;
       const store = await readAmountOverrides();
       if (data?.length) {
@@ -481,14 +519,14 @@ const ContributorsView = () => {
           await writeAmountOverrides(store.id, store.map);
         }
       } else {
-        store.map[editCampaign.id] = { raised, goal };
+        store.map[editCampaign.id] = { raised, goal, title: changes.title, description: changes.description, category: changes.category, image_url: imageUrl };
         await writeAmountOverrides(store.id, store.map);
       }
-      toast.success("Amounts updated");
+      toast.success("Campaign updated");
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
       setEditOpen(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not update amounts");
+      toast.error(e instanceof Error ? e.message : "Could not update the campaign");
     } finally {
       setBusy(false);
     }
@@ -628,7 +666,7 @@ const ContributorsView = () => {
                     <p className="flex-1 text-sm text-muted-foreground">{CHRISTMAS_TEMPLATE.description}</p>
                     <div className="pt-2">
                       <Progress value={0} className="h-2" />
-                      <div className="mt-1 flex justify-between text-xs text-muted-foreground">
+                      <div className="mt-1 flex justify-between text-sm font-bold text-black">
                         <span>PKR 0 raised</span>
                         <span>Goal PKR 300,000</span>
                       </div>
@@ -670,7 +708,7 @@ const ContributorsView = () => {
                       <p className="text-sm text-muted-foreground line-clamp-3 flex-1">{c.description}</p>
                       <div className="pt-2">
                         <Progress value={pct} className="h-2" />
-                        <div className="flex justify-between items-center gap-2 text-xs mt-1 text-muted-foreground">
+                        <div className="mt-1 flex items-center justify-between gap-2 text-sm font-bold text-black">
                           <span>PKR {raised.toLocaleString()} raised</span>
                           <span className="flex items-center gap-1.5">
                             Goal PKR {goal.toLocaleString()}
@@ -722,7 +760,7 @@ const ContributorsView = () => {
                       {i < 3 ? <Medal className="h-5 w-5" /> : <span className="text-sm font-semibold">{i + 1}</span>}
                     </div>
                     <div>
-                      <p className="font-semibold text-foreground">{l.name}</p>
+                      <p className="font-semibold text-foreground">{donorName(l.name)}</p>
                       <p className="text-xs text-muted-foreground">{l.count} contribution{l.count > 1 ? "s" : ""}</p>
                     </div>
                   </div>
@@ -745,9 +783,12 @@ const ContributorsView = () => {
                 const camp = c.campaigns as { title: string } | null;
                 return (
                   <div key={c.id} className="glass-card rounded-lg p-3 flex items-center justify-between animate-slide-up" style={{ animationDelay: `${i * 25}ms` }}>
-                    <div className="min-w-0">
-                      <p className="font-medium text-foreground truncate">{c.contributor_name}</p>
-                      <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{c.note ? ` · ${c.note}` : ""}</p>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donorName(c.contributor_name).slice(0, 1)}</span>
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">{donorName(c.contributor_name)}</p>
+                        <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{c.note ? ` · ${c.note}` : ""}</p>
+                      </div>
                     </div>
                     <div className="text-right shrink-0 ml-3">
                       <p className="font-semibold text-primary">PKR {Number(c.amount).toLocaleString()}</p>
@@ -805,7 +846,7 @@ const ContributorsView = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <p className="mt-3 text-sm text-muted-foreground">{recordCategory} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
+                <p className="mt-3 text-xl font-bold text-blue-600">{recordCategory} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
                 {shownCampaigns.length === 0 ? (
                   <div className="py-16 text-center text-sm text-muted-foreground">No contributions in this category for this month.</div>
                 ) : (
@@ -825,8 +866,8 @@ const ContributorsView = () => {
                           {participants.map((person) => (
                             <div key={person.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
                               <div className="flex min-w-0 items-center gap-2">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{person.name.slice(0, 1).toUpperCase()}</span>
-                                <p className="truncate text-sm font-medium text-foreground">{person.name}</p>
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{donorName(person.name).slice(0, 1)}</span>
+                                <p className="text-sm font-medium text-foreground">{donorName(person.name)}</p>
                               </div>
                               <p className="text-sm font-semibold text-primary">PKR {person.total.toLocaleString()}</p>
                             </div>
@@ -857,19 +898,27 @@ const ContributorsView = () => {
       </Tabs>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Edit amounts · {editCampaign?.title}</DialogTitle></DialogHeader>
-          <div className="space-y-3 pt-2">
-            <div>
-              <Label>Raised (PKR)</Label>
-              <Input type="number" min="0" value={editForm.raised} onChange={(e) => setEditForm({ ...editForm, raised: e.target.value })} />
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Edit campaign · {editCampaign?.title}</DialogTitle></DialogHeader>
+          <div className="space-y-3 bg-gray-100 p-1 pt-2">
+            <div className="space-y-1.5"><Label>Title</Label><Input className="bg-white" value={editForm.title} onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label>Description</Label><Textarea className="bg-white" rows={3} value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label>Category</Label>
+              <Select value={editForm.category} onValueChange={(value) => setEditForm({ ...editForm, category: value })}>
+                <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>{[...new Set([editForm.category, ...CATEGORIES])].filter(Boolean).map((category) => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent>
+              </Select>
             </div>
-            <div>
-              <Label>Goal (PKR)</Label>
-              <Input type="number" min="0" value={editForm.goal} onChange={(e) => setEditForm({ ...editForm, goal: e.target.value })} />
+            <div className="space-y-1.5"><Label>Raised (PKR)</Label><Input className="bg-white" type="number" min="0" value={editForm.raised} onChange={(e) => setEditForm({ ...editForm, raised: e.target.value })} /></div>
+            <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={editForm.goal} onChange={(e) => setEditForm({ ...editForm, goal: e.target.value })} /></div>
+            <div className="space-y-1.5">
+              <Label>Image (optional)</Label>
+              <Input className="bg-white" type="file" accept="image/*" onChange={(e) => setEditForm({ ...editForm, file: e.target.files?.[0] ?? null })} />
+              {editForm.image && !editForm.file && <img src={editForm.image} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}
+              {editForm.file && <p className="text-xs text-muted-foreground">{editForm.file.name}</p>}
             </div>
             <Button className="w-full gap-2" onClick={saveAmounts} disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />} Save amounts
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />} Save campaign
             </Button>
           </div>
         </DialogContent>
