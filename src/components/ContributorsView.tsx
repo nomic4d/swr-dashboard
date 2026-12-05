@@ -49,7 +49,15 @@ const RECORD_SORTS = [
   { id: "people-desc", label: "Most participants" },
   { id: "people-asc", label: "Fewest participants" },
 ] as const;
+const CHRISTMAS_TEMPLATE = {
+  title: "Christmas Gift",
+  description: "Christmas gifts for staff and their families.",
+  category: "Donation",
+  goal_amount: "300000",
+  image: "/campaigns/christmas-gift.png",
+};
 const CAMPAIGN_THUMBS = [
+  { match: /christmas|xmas/i, src: CHRISTMAS_TEMPLATE.image },
   { match: /flood/i, src: "/campaigns/flood.jpg" },
   { match: /food/i, src: "/campaigns/food-distribution.webp" },
   { match: /medical|health/i, src: "/campaigns/medical-camp.png" },
@@ -113,7 +121,8 @@ const ContributorsView = () => {
   const canEditAmounts = canAccessManager(role);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null });
+  const emptyForm = { title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null, templateImage: "" };
+  const [form, setForm] = useState(emptyForm);
   const [membersOpen, setMembersOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [added, setAdded] = useState<Member[]>([]);
@@ -124,6 +133,7 @@ const ContributorsView = () => {
   const [recordMonth, setRecordMonth] = useState(11);
   const [recordSort, setRecordSort] = useState<(typeof RECORD_SORTS)[number]["id"]>("newest");
   const [recordSearch, setRecordSearch] = useState("");
+  const [myContribute, setMyContribute] = useState(false);
 
   // Contribute dialog
   const [contribOpen, setContribOpen] = useState(false);
@@ -339,6 +349,8 @@ const ContributorsView = () => {
         if (error) throw error;
         await rememberUpload(user.id, form.file.size);
         imageUrl = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
+      } else if (form.templateImage) {
+        imageUrl = form.templateImage;
       }
       const { error } = await supabase.from("campaigns").insert({
         creator_id: user.id,
@@ -369,7 +381,7 @@ const ContributorsView = () => {
         downloadAsifOutlookFile(subject, body, emails);
         toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se chali jayegi.");
       }
-      setForm({ title: "", description: "", category: "Donation", goal_amount: "", file: null });
+      setForm(emptyForm);
       closeCampaign(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : QUOTA_MESSAGE);
@@ -415,6 +427,26 @@ const ContributorsView = () => {
     setContribCampaign(c);
     setContribForm({ name: user?.email?.split("@")[0] ?? "", amount: "", note: "" });
     setContribOpen(true);
+  };
+
+  const contributeChristmas = async () => {
+    if (!user) return;
+    setBusy(true);
+    const { data, error } = await supabase.from("campaigns").insert({
+      creator_id: user.id,
+      title: CHRISTMAS_TEMPLATE.title,
+      description: CHRISTMAS_TEMPLATE.description,
+      category: CHRISTMAS_TEMPLATE.category,
+      image_url: CHRISTMAS_TEMPLATE.image,
+      goal_amount: Number(CHRISTMAS_TEMPLATE.goal_amount),
+    }).select("id, title").single();
+    setBusy(false);
+    if (error || !data) {
+      toast.error(error?.message || "Campaign nahi bani");
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+    openContribute({ id: data.id, title: data.title });
   };
 
   const openEditAmounts = (c: { id: string; title: string; raised_amount: number; goal_amount: number | null }) => {
@@ -473,6 +505,15 @@ const ContributorsView = () => {
           <p className="text-muted-foreground text-sm mt-1">Donations · helping the needy · volunteering</p>
         </div>
         {user ? (
+          <div className="flex items-center gap-3">
+            {canEditAmounts && (
+              <button type="button" role="switch" aria-checked={myContribute} onClick={() => setMyContribute((on) => !on)} className="flex items-center gap-2 text-sm font-medium text-foreground">
+                My contribute
+                <span className={`relative h-6 w-11 rounded-full ${myContribute ? "bg-orange-500" : "bg-slate-300"}`}>
+                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${myContribute ? "left-5" : "left-0.5"}`} />
+                </span>
+              </button>
+            )}
           <Dialog open={open} onOpenChange={closeCampaign}>
             <DialogTrigger asChild>
               <Button className="gap-2"><Plus className="h-4 w-4" /> Add Campaign</Button>
@@ -492,7 +533,7 @@ const ContributorsView = () => {
                     </Select>
                   </div>
                   <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} /></div>
+                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} />{form.templateImage && !form.file && <img src={form.templateImage} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}</div>
                   {!membersOpen && (
                     <Button className="w-full" type="button" onClick={openMembers} disabled={!form.title || !form.description || busy}>
                       Launch this Campaign Now
@@ -562,27 +603,52 @@ const ContributorsView = () => {
               </div>
             </DialogContent>
           </Dialog>
+          </div>
         ) : (
           <Link to="/auth"><Button variant="outline" className="gap-2"><Lock className="h-4 w-4" /> Sign in to add</Button></Link>
         )}
       </div>
 
       <Tabs defaultValue="campaigns" className="w-full">
-        <TabsList className={`grid h-16 w-full rounded-[4px] border-b-4 border-orange-700 bg-slate-100 p-1 ${canEditAmounts ? "grid-cols-4" : "grid-cols-3"}`}>
-          <TabsTrigger value="campaigns" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Heart className="h-4 w-4" /> Campaign</TabsTrigger>
-          {canEditAmounts && <TabsTrigger value="records" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Users className="h-4 w-4" /> Donor Records</TabsTrigger>}
-          <TabsTrigger value="recent" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><HandHeart className="h-4 w-4" /> Recent Donations</TabsTrigger>
-          <TabsTrigger value="leaderboard" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Trophy className="h-4 w-4" /> Top Donors</TabsTrigger>
+        <TabsList className={`grid h-16 w-full items-stretch gap-0 rounded-b-none rounded-t-[8px] border-b-4 border-orange-500 bg-slate-100 p-0 ${canEditAmounts ? "grid-cols-4" : "grid-cols-3"}`}>
+          <TabsTrigger value="campaigns" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Heart className="h-4 w-4" /> Campaign</TabsTrigger>
+          {canEditAmounts && <TabsTrigger value="records" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Users className="h-4 w-4" /> Donor Records</TabsTrigger>}
+          <TabsTrigger value="recent" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><HandHeart className="h-4 w-4" /> Recent Donations</TabsTrigger>
+          <TabsTrigger value="leaderboard" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Trophy className="h-4 w-4" /> Top Donors</TabsTrigger>
         </TabsList>
 
         <TabsContent value="campaigns" className="mt-4">
-          {campaigns.length === 0 ? (
-            <div className="glass-card rounded-xl p-12 text-center text-muted-foreground">
-              <Heart className="h-10 w-10 mx-auto mb-3 opacity-40" />
-              <p>No campaigns yet. Be the first to start one.</p>
-            </div>
-          ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {!campaigns.some((c) => /christmas|xmas/i.test(c.title || "")) && (
+                <div className="glass-card flex flex-col overflow-hidden rounded-xl">
+                  <img src={CHRISTMAS_TEMPLATE.image} alt={CHRISTMAS_TEMPLATE.title} className="h-40 w-full object-cover" />
+                  <div className="flex flex-1 flex-col space-y-2 p-4">
+                    <span className="w-fit rounded-full bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">{CHRISTMAS_TEMPLATE.category}</span>
+                    <h3 className="text-lg font-bold text-foreground">{CHRISTMAS_TEMPLATE.title}</h3>
+                    <p className="flex-1 text-sm text-muted-foreground">{CHRISTMAS_TEMPLATE.description}</p>
+                    <div className="pt-2">
+                      <Progress value={0} className="h-2" />
+                      <div className="mt-1 flex justify-between text-xs text-muted-foreground">
+                        <span>PKR 0 raised</span>
+                        <span>Goal PKR 300,000</span>
+                      </div>
+                    </div>
+                    {canEditAmounts && !myContribute ? (
+                      <Button size="sm" className="mt-2 w-full gap-2" onClick={() => { setForm({ ...CHRISTMAS_TEMPLATE, file: null, templateImage: CHRISTMAS_TEMPLATE.image }); setMembersOpen(false); setOpen(true); }}>
+                        <Plus className="h-4 w-4" /> Use this template
+                      </Button>
+                    ) : user ? (
+                      <Button size="sm" className="mt-2 w-full gap-2" onClick={contributeChristmas} disabled={busy}>
+                        <HandHeart className="h-4 w-4" /> Contribute
+                      </Button>
+                    ) : (
+                      <Link to="/auth" className="mt-2">
+                        <Button size="sm" variant="outline" className="w-full gap-2"><Lock className="h-3.5 w-3.5" /> Sign in to contribute</Button>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              )}
               {campaigns.map((c, i) => {
                 const goal = Number(c.goal_amount) || 0;
                 const raised = Number(c.raised_amount) || 0;
@@ -621,7 +687,11 @@ const ContributorsView = () => {
                           </span>
                         </div>
                       </div>
-                      {user ? (
+                      {canEditAmounts && !myContribute ? (
+                        <Button size="sm" className="w-full mt-2 gap-2" onClick={() => { setForm({ title: c.title || "", description: c.description || "", category: c.category || "Donation", goal_amount: String(goal || ""), file: null, templateImage: thumb }); setMembersOpen(false); setOpen(true); }}>
+                          <Plus className="h-4 w-4" /> Use this template
+                        </Button>
+                      ) : user ? (
                         <Button size="sm" className="w-full mt-2 gap-2" onClick={() => openContribute({ id: c.id, title: c.title })}>
                           <HandHeart className="h-4 w-4" /> Contribute
                         </Button>
@@ -635,7 +705,6 @@ const ContributorsView = () => {
                 );
               })}
             </div>
-          )}
         </TabsContent>
 
         <TabsContent value="leaderboard" className="mt-4">
