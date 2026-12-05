@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, type LucideIcon } from "lucide-react";
+import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { assertUploadQuota, QUOTA_MESSAGE, rememberUpload } from "@/lib/uploadQuota";
 import { useAuth } from "@/hooks/useAuth";
@@ -195,7 +195,8 @@ const ContributorsView = () => {
   // Contribute dialog
   const [contribOpen, setContribOpen] = useState(false);
   const [contribCampaign, setContribCampaign] = useState<{ id: string; title: string } | null>(null);
-  const [contribForm, setContribForm] = useState({ name: "", amount: "", note: "" });
+  const [contribForm, setContribForm] = useState({ name: "", amount: "", note: "", receipt: null as File | null });
+  const receiptInput = useRef<HTMLInputElement>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editCampaign, setEditCampaign] = useState<{ id: string; title: string } | null>(null);
   const [editForm, setEditForm] = useState({ title: "", description: "", category: "Donation", raised: "", goal: "", image: "", file: null as File | null });
@@ -507,31 +508,42 @@ const ContributorsView = () => {
     }
     setBusy(true);
     try {
+      let note = contribForm.note.trim();
+      if (contribForm.receipt) {
+        await assertUploadQuota(user.id, contribForm.receipt.size);
+        const ext = contribForm.receipt.name.split(".").pop() || "png";
+        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+        const { error } = await supabase.storage.from("campaign-images").upload(path, contribForm.receipt);
+        if (error) throw error;
+        await rememberUpload(user.id, contribForm.receipt.size);
+        const url = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
+        note = [note, `Payment evidence: ${url}`].filter(Boolean).join("\n");
+      }
       let campaignId = contribCampaign.id;
       if (campaignId === LOCAL_CHRISTMAS) {
         const { data } = await supabase.from("campaigns").select("id").ilike("title", CHRISTMAS_TEMPLATE.title).limit(1);
         campaignId = data?.[0]?.id || LOCAL_CHRISTMAS;
       }
       if (campaignId === LOCAL_CHRISTMAS) {
-        await saveLocalGift(LOCAL_CHRISTMAS, contribCampaign.title, name, amt, contribForm.note);
+        await saveLocalGift(LOCAL_CHRISTMAS, contribCampaign.title, name, amt, note);
       } else {
         const { error } = await supabase.from("contributions").insert({
           campaign_id: campaignId,
           contributor_id: user.id,
           contributor_name: name,
           amount: amt,
-          note: contribForm.note || null,
+          note: note || null,
         });
         if (error) {
           if (!/row-level security/i.test(error.message)) throw error;
-          await saveLocalGift(campaignId, contribCampaign.title, name, amt, contribForm.note);
+          await saveLocalGift(campaignId, contribCampaign.title, name, amt, note);
         }
       }
       toast.success("Thank you for contributing!");
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
       queryClient.invalidateQueries({ queryKey: ["contributions"] });
       setContribOpen(false);
-      setContribForm({ name: "", amount: "", note: "" });
+      setContribForm({ name: "", amount: "", note: "", receipt: null });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed");
     } finally { setBusy(false); }
@@ -540,7 +552,7 @@ const ContributorsView = () => {
   const openContribute = (c: { id: string; title: string }) => {
     setContribCampaign(c);
     const mine = staffTable.find((person) => person.email?.toLowerCase() === user?.email?.toLowerCase());
-    setContribForm({ name: donorName(mine?.name || (user as { user_metadata?: { full_name?: string } } | null)?.user_metadata?.full_name || user?.email?.split("@")[0], staffTable), amount: "", note: "" });
+    setContribForm({ name: donorName(mine?.name || (user as { user_metadata?: { full_name?: string } } | null)?.user_metadata?.full_name || user?.email?.split("@")[0], staffTable), amount: "", note: "", receipt: null });
     setContribOpen(true);
   };
 
@@ -1011,6 +1023,14 @@ const ContributorsView = () => {
               <div className="space-y-1.5"><Label className="text-base">Your name</Label><Input className="h-12 text-base" value={contribForm.name} onChange={(e) => setContribForm({ ...contribForm, name: e.target.value })} /></div>
               <div className="space-y-1.5"><Label className="text-base">Amount (PKR)</Label><Input className="h-12 text-base" type="number" min="1" value={contribForm.amount} onChange={(e) => setContribForm({ ...contribForm, amount: e.target.value })} /></div>
               <div className="space-y-1.5"><Label className="text-base">Note (optional)</Label><Textarea className="text-base" rows={4} value={contribForm.note} onChange={(e) => setContribForm({ ...contribForm, note: e.target.value })} /></div>
+              <div>
+                <input ref={receiptInput} type="file" accept="image/*" className="hidden" onChange={(e) => setContribForm({ ...contribForm, receipt: e.target.files?.[0] ?? null })} />
+                <Button type="button" variant="outline" className="gap-2" onClick={() => receiptInput.current?.click()}>
+                  <Paperclip className="h-4 w-4" /> Attach screenshot
+                </Button>
+                {contribForm.receipt && <p className="mt-2 text-xs font-medium text-foreground">{contribForm.receipt.name}</p>}
+                <p className="mt-1 text-xs text-muted-foreground">Attach the payment screenshot as evidence.</p>
+              </div>
               <Button className="h-12 w-full gap-2 text-base" onClick={submitContribution} disabled={busy}>
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}<HandHeart className="h-4 w-4" /> Confirm Contribution
               </Button>

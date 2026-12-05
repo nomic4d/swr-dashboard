@@ -24,6 +24,7 @@ const GalleryView = ({ onHeaderChange, library = "gallery" }: { onHeaderChange?:
   const [showAlbumCreate, setShowAlbumCreate] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [activeAlbum, setActiveAlbum] = useState<any>(null);
+  const [stackUserId, setStackUserId] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [transitionType, setTransitionType] = useState<"fade" | "slide" | "zoom" | "flip">("fade");
@@ -374,7 +375,12 @@ const GalleryView = ({ onHeaderChange, library = "gallery" }: { onHeaderChange?:
           )
         ) : library !== "retreats" ? (
           <div className="space-y-4">
-            {albumGroups.map((group) => (
+            {stackUserId && (
+              <Button variant="ghost" size="sm" className="gap-1" onClick={() => setStackUserId(null)}>
+                <ChevronLeft className="h-4 w-4" /> All users
+              </Button>
+            )}
+            {(stackUserId ? albumGroups.filter((group) => group.id === stackUserId) : albumGroups.filter((group) => group.id === user?.id)).map((group) => (
               <div key={group.id} className="space-y-2">
                 <div className="rounded-md bg-sky-200 px-3 py-2">
                   <p className="text-lg font-semibold text-sky-950">{group.name}'s Memories</p>
@@ -418,6 +424,34 @@ const GalleryView = ({ onHeaderChange, library = "gallery" }: { onHeaderChange?:
                 </div>
               </div>
             ))}
+            {!stackUserId && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {albumGroups.filter((group) => group.id !== user?.id).map((group, index) => {
+                  const front = group.albums.map((album: any) => {
+                    const shots = media.filter((item: any) => item.album_id === album.id);
+                    const cover = shots.find((item: any) => album.cover_url && (item.media_url === album.cover_url || item.thumbnail_url === album.cover_url)) || shots[0];
+                    return cover ? (cover.media_type === "video" ? cover.thumbnail_url : cover.media_url) : "";
+                  }).find(Boolean);
+                  const total = group.albums.reduce((sum: number, album: any) => sum + media.filter((item: any) => item.album_id === album.id).length, 0);
+                  return (
+                    <button key={group.id} type="button" onClick={() => setStackUserId(group.id)} className="group text-left">
+                      <div className="relative h-44 transition-transform duration-300 group-hover:-translate-y-1">
+                        <div className={`absolute left-4 right-4 top-2 h-32 rounded-xl border shadow-sm -rotate-6 transition-all duration-300 group-hover:-translate-y-1 group-hover:-rotate-12 group-hover:shadow-[0_18px_30px_-12px_rgba(15,23,42,0.28)] ${index % 2 === 0 ? "border-sky-200 bg-sky-100" : "border-orange-200 bg-orange-100"}`} />
+                        <div className={`absolute left-4 right-4 top-3 h-32 rounded-xl border shadow-sm rotate-3 transition-all duration-300 group-hover:translate-y-0.5 group-hover:rotate-6 group-hover:shadow-[0_16px_28px_-12px_rgba(15,23,42,0.22)] ${index % 2 === 0 ? "border-sky-300 bg-sky-200" : "border-orange-300 bg-orange-200"}`} />
+                        <div className="absolute inset-x-2 top-6 aspect-[4/3] overflow-hidden rounded-xl border bg-muted shadow-md transition-all duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_22px_40px_-14px_rgba(15,23,42,0.35)]">
+                          {front ? <img src={front} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" /> : <div className="flex h-full items-center justify-center text-muted-foreground/40"><LayoutGrid className="h-10 w-10" /></div>}
+                          <div className={`absolute left-2 top-2 max-w-[75%] rounded-md px-2 py-1 ${index % 2 === 0 ? "bg-sky-200/95" : "bg-orange-200/95"}`}>
+                            <p className={`truncate text-sm font-semibold ${index % 2 === 0 ? "text-sky-950" : "text-orange-950"}`}>{group.name}</p>
+                            <p className={`text-[10px] ${index % 2 === 0 ? "text-sky-900" : "text-orange-900"}`}>{group.albums.length} album{group.albums.length > 1 ? "s" : ""}</p>
+                          </div>
+                          <span className="absolute right-2 top-2 rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-semibold text-white">{total}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
