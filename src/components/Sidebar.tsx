@@ -35,17 +35,17 @@ const Sidebar = ({ activeTab, onTabChange }: SidebarProps) => {
   const isManager = role === "manager" || role === "admin";
   const navItems = allNavItems.filter((item) => (item.id !== "staff" && item.id !== "budget") || isManager);
   return (
-    <aside className="w-56 min-h-screen flex flex-col relative overflow-hidden">
+    <aside className="relative flex h-full w-56 flex-col overflow-hidden">
       <div className="absolute inset-0 bg-cover bg-center bg-no-repeat" style={{ backgroundImage: "url('https://images.pexels.com/photos/33801846/pexels-photo-33801846.jpeg')" }} />
       <div className="absolute inset-0 backdrop-blur-md bg-black/30" />
-      <div className="relative z-10 flex flex-col h-full">
+      <div className="relative z-10 flex h-full min-h-0 flex-col">
       <div className="p-4 border-b border-white/10 flex items-center justify-between">
         <div className="pb-3">
           <img src={swrLogo} alt="SWR" className="h-10 w-auto brightness-0 invert" />
         </div>
         <NotificationBell />
       </div>
-      <nav className="flex-1 p-3 space-y-0.5">
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3">
         {navItems.map((item) => (
           <button
             key={item.id}

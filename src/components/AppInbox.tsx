@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Send, UserPlus } from "lucide-react";
+import { Inbox, PenLine, Send, UserPlus, X } from "lucide-react";
 import { format } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
+import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
 
 type Person = { id: string; name: string; email?: string | null };
 type InboxRow = {
@@ -23,78 +24,12 @@ type InboxRow = {
   created_at: string;
 };
 
-const OUTLOOK_SENDER = "http://127.0.0.1:47321/send";
-
-async function sendAsAsifOutlook(subject: string, body: string, to: string[]) {
-  let response: Response;
-  try {
-    response = await fetch(OUTLOOK_SENDER, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject, body, to }),
-      signal: AbortSignal.timeout(60000),
-    });
-  } catch (error) {
-    if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new Error("Outlook ne jawab nahi diya. Sender window khuli rakho aur Outlook ka Allow dabao.");
-    }
-    throw new Error("SENDER_OFF");
-  }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Outlook ne email nahi bheji");
-  return String(result.from || "asif@adb.org");
-}
-
-function downloadAsifOutlookFile(subject: string, body: string, to: string[]) {
-  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ subject, body, to }))));
-  const script = `
-$ErrorActionPreference = 'Stop'
-$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))
-$m = $json | ConvertFrom-Json
-$outlook = New-Object -ComObject Outlook.Application
-$acct = $null
-foreach ($a in @($outlook.Session.Accounts)) {
-  if ([string]$a.SmtpAddress -eq 'asif@adb.org') { $acct = $a }
-}
-if (-not $acct) { Write-Host 'Outlook mein asif@adb.org login nahi hai.'; Read-Host 'Enter dabao'; exit 1 }
-$mail = $outlook.CreateItem(0)
-$mail.SendUsingAccount = $acct
-$mail.Subject = [string]$m.subject
-$mail.Body = [string]$m.body
-foreach ($addr in @($m.to)) {
-  $recip = $mail.Recipients.Add([string]$addr)
-  $recip.Type = 1
-}
-[void]$mail.Recipients.ResolveAll()
-$mail.Send()
-Write-Host ('Email ' + $acct.SmtpAddress + ' se chali gayi')
-Start-Sleep -Seconds 2
-`.trim();
-  const bat = [
-    "@echo off",
-    "title Asif email",
-    "powershell -STA -NoProfile -ExecutionPolicy Bypass -Command \"$c = Get-Content -LiteralPath '%~f0' -Raw; $s = $c.Substring($c.IndexOf('::' + 'PS::') + 6); Invoke-Expression $s\"",
-    "goto :eof",
-    "::PS::",
-    script,
-    "",
-  ].join("\r\n");
-  const url = URL.createObjectURL(new Blob([bat], { type: "application/octet-stream" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "Send-Asif-Email.bat";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
 const AppInbox = ({ people = [] }: { people?: Person[] }) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const role = getPortalRole(user?.email, user?.user_metadata?.role);
   const isManager = canAccessManager(role);
-  const [box, setBox] = useState<"inbox" | "write">(isManager ? "write" : "inbox");
+  const [box, setBox] = useState<"inbox" | "sent" | "write">(isManager ? "write" : "inbox");
   const [subject, setSubject] = useState("SWR PRM");
   const [body, setBody] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -150,11 +85,15 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         staffName: items[0]?.staff_name || "Staff",
         last: items[items.length - 1],
         unread: items.some((item) => item.author_role === "staff" && !item.read_at),
+        hasReply: items.some((item) => item.author_role === "staff"),
       }))
       .sort((a, b) => b.last.created_at.localeCompare(a.last.created_at));
   }, [messages]);
 
-  const openThread = threads.find((thread) => thread.id === openId) || threads[0] || null;
+  const inboxThreads = threads.filter((thread) => !isManager || thread.hasReply);
+  const sentThreads = threads.filter((thread) => thread.items.some((item) => item.author_role === "manager"));
+  const visibleThreads = box === "sent" ? sentThreads : inboxThreads;
+  const openThread = visibleThreads.find((thread) => thread.id === openId) || visibleThreads[0] || null;
   const marked = useRef("");
 
   useEffect(() => {
@@ -245,7 +184,7 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     setSending(false);
     setBody("");
     setPicked([]);
-    setBox("inbox");
+    setBox("sent");
     queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
     toast.success(`Email ${from} se ${emails.length} logon ko chali gayi`);
   };
@@ -275,6 +214,21 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
     toast.success(isManager ? "Reply chali gayi" : "Reply manager ke inbox mein chali gayi");
   };
 
+  const removeMessages = async (payload: { id?: string; conversationId?: string; all?: boolean }) => {
+    const response = await fetch("/api/inbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "delete", ...payload }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      toast.error(result.error || "Delete nahi hua");
+      return;
+    }
+    queryClient.invalidateQueries({ queryKey: ["inbox-messages"] });
+    toast.success(payload.all ? "Saare messages delete ho gaye" : "Message delete ho gaya");
+  };
+
   return (
     <div className="space-y-3">
       <div>
@@ -287,9 +241,10 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
         </p>
       </div>
       {isManager && (
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setBox("inbox")} className={`rounded-full px-4 py-1.5 text-sm font-medium ${box === "inbox" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>Inbox</button>
-          <button type="button" onClick={() => setBox("write")} className={`rounded-full px-4 py-1.5 text-sm font-medium ${box === "write" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>New message</button>
+        <div className="flex gap-3">
+          <button type="button" onClick={() => setBox("write")} className={`inline-flex items-center gap-2 rounded-[4px] px-4 py-1.5 text-sm font-medium ${box === "write" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}><PenLine className="h-4 w-4" /> New message</button>
+          <button type="button" onClick={() => setBox("inbox")} className={`inline-flex items-center gap-2 rounded-[4px] px-4 py-1.5 text-sm font-medium ${box === "inbox" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}><Inbox className="h-4 w-4" /> Inbox</button>
+          <button type="button" onClick={() => setBox("sent")} className={`inline-flex items-center gap-2 rounded-[4px] px-4 py-1.5 text-sm font-medium ${box === "sent" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}><Send className="h-4 w-4" /> Sent</button>
         </div>
       )}
 
@@ -346,32 +301,49 @@ const AppInbox = ({ people = [] }: { people?: Person[] }) => {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr]">
           <div className="max-h-[560px] space-y-1.5 overflow-y-auto rounded-xl border bg-card p-3">
-            {threads.map((thread) => (
-              <button
-                key={thread.id}
-                type="button"
-                onClick={() => setOpenId(thread.id)}
-                className={`w-full rounded-md border px-3 py-2 text-left ${openThread?.id === thread.id ? "border-primary bg-primary/5" : ""}`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium">{isManager ? thread.staffName : thread.items.find((item) => item.author_role === "manager")?.author_name || "Manager"}</span>
-                  {thread.unread && isManager && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] text-primary-foreground">New</span>}
-                </span>
-                <span className="mt-1 block truncate text-xs text-muted-foreground">{thread.last?.body}</span>
+            {isManager && messages.length > 0 && (
+              <button type="button" className="mb-1 w-full rounded-md px-2 py-1 text-left text-xs font-medium text-destructive hover:bg-destructive/10" onClick={() => { if (window.confirm("Saare messages delete karun?")) removeMessages({ all: true }); }}>
+                Delete all
               </button>
-            ))}
-            {threads.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">Abhi koi message nahi.</p>}
+            )}
+            {visibleThreads.map((thread) => {
+              const preview = (box === "inbox" ? [...thread.items].reverse().find((item) => item.author_role === "staff") : thread.items.find((item) => item.author_role === "manager")) || thread.last;
+              return (
+                <div key={thread.id} className={`flex items-start gap-1 rounded-md border px-2 py-2 ${openThread?.id === thread.id ? "border-primary bg-primary/5" : ""}`}>
+                  <button type="button" onClick={() => setOpenId(thread.id)} className="min-w-0 flex-1 text-left">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium">{isManager ? thread.staffName : thread.items.find((item) => item.author_role === "manager")?.author_name || "Manager"}</span>
+                      {thread.unread && box === "inbox" && isManager && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] text-primary-foreground">New</span>}
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-muted-foreground">{preview?.body}</span>
+                  </button>
+                  {isManager && (
+                    <button type="button" aria-label="Delete conversation" className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={() => removeMessages({ conversationId: thread.id })}>
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {visibleThreads.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{box === "sent" ? "Koi sent message nahi." : isManager ? "Abhi koi reply nahi." : "Abhi koi message nahi."}</p>}
           </div>
           <div className="flex min-h-[360px] flex-col rounded-xl border bg-card p-4">
             {openThread ? (
               <>
                 <p className="mb-3 text-sm font-semibold">{isManager ? openThread.staffName : "Manager"}</p>
                 <div className="flex-1 space-y-3 overflow-y-auto">
-                  {openThread.items.map((item) => (
-                    <div key={item.id} className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${item.author_role === "manager" ? "bg-primary/10" : "ml-auto bg-muted"}`}>
-                      <p className="text-xs font-medium text-muted-foreground">{item.author_name}</p>
-                      <p className="mt-1 whitespace-pre-line">{item.body}</p>
-                      <p className="mt-1 text-[10px] text-muted-foreground">{format(new Date(item.created_at), "MMM d, p")}</p>
+                  {(box === "inbox" && isManager ? openThread.items.filter((item) => item.author_role === "staff") : openThread.items).map((item) => (
+                    <div key={item.id} className={`flex max-w-[85%] items-start gap-1 ${item.author_role === "manager" ? "" : "ml-auto"}`}>
+                      <div className={`rounded-xl px-3 py-2 text-sm ${item.author_role === "manager" ? "bg-primary/10" : "bg-muted"}`}>
+                        <p className="text-xs font-medium text-muted-foreground">{item.author_name}</p>
+                        <p className="mt-1 whitespace-pre-line">{item.body}</p>
+                        <p className="mt-1 text-[10px] text-muted-foreground">{format(new Date(item.created_at), "MMM d, p")}</p>
+                      </div>
+                      {isManager && (
+                        <button type="button" aria-label="Delete message" className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={() => removeMessages({ id: item.id })}>
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

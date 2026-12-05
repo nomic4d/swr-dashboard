@@ -32,6 +32,7 @@ import {
   Pencil,
   Trash2,
   CalendarDays,
+  Send,
 } from "lucide-react";
 
 const fallbackEvents = CANONICAL_EVENTS.map((event) => ({
@@ -131,6 +132,7 @@ const CalendarView = () => {
     timings: "",
   });
   const [isEditing, setIsEditing] = useState(false);
+  const [openNotify, setOpenNotify] = useState(false);
   const role = useMemo(() => getPortalRole(user?.email, (user as any)?.user_metadata?.role), [user]);
   const canManage = canAccessManager(role);
 
@@ -228,20 +230,32 @@ const CalendarView = () => {
           <h3 className="relative text-xl font-bold text-white mt-2 leading-tight drop-shadow">{event.title}</h3>
           <p className="relative text-white/80 text-[10px] font-medium mt-0.5">{event.month}</p>
         </div>
-        <div className="p-2.5 space-y-1">
-          {event.event_date && (
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <CalendarIcon className="h-3 w-3" />
-              <span>{format(new Date(event.event_date), "MMM d, yyyy")}</span>
-            </div>
+        <div className="flex items-end justify-between gap-2 p-2.5">
+          <div className="min-w-0 space-y-1">
+            {event.event_date && (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <CalendarIcon className="h-3 w-3" />
+                <span>{format(new Date(event.event_date), "MMM d, yyyy")}</span>
+              </div>
+            )}
+            {event.location && (
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <MapPin className="h-3 w-3" />
+                <span className="truncate">{event.location}</span>
+              </div>
+            )}
+            {past && <span className="inline-block text-[10px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded">Completed</span>}
+          </div>
+          {canManage && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); handleNotify(event); }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] bg-orange-500 px-2 py-1 text-[10px] font-medium text-white hover:bg-orange-600"
+              title="Send notification"
+            >
+              <Send className="h-3 w-3" /> Notify
+            </button>
           )}
-          {event.location && (
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <MapPin className="h-3 w-3" />
-              <span>{event.location}</span>
-            </div>
-          )}
-          {past && <span className="inline-block text-[10px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded">Completed</span>}
         </div>
         <div className="absolute top-2 right-2 flex gap-1 z-10">
           {canManage && (
@@ -284,7 +298,16 @@ const CalendarView = () => {
   const handleEditEvent = (event: any) => {
     setSelectedEvent(event);
     setForm(getFormValues(event));
+    setOpenNotify(false);
     setIsEditing(true);
+    setIsDetailsOpen(true);
+  };
+
+  const handleNotify = (event: any) => {
+    setSelectedEvent(event);
+    setForm(getFormValues(event));
+    setIsEditing(true);
+    setOpenNotify(true);
     setIsDetailsOpen(true);
   };
 
@@ -393,9 +416,13 @@ const CalendarView = () => {
       <CalendarEventModal
         event={selectedEvent}
         open={isDetailsOpen}
-        onOpenChange={setIsDetailsOpen}
+        onOpenChange={(next) => {
+          setIsDetailsOpen(next);
+          if (!next) setOpenNotify(false);
+        }}
         canManage={canManage}
         isEditing={isEditing}
+        openNotify={openNotify}
         form={form}
         onFormChange={setForm}
         onSave={handleCreateEvent}

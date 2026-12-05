@@ -154,6 +154,20 @@ const localInbox = (): Plugin => ({
             send(200, { ok: true });
             return;
           }
+          if (payload.action === "delete") {
+            const id = String(payload.id || "");
+            const conversationId = String(payload.conversationId || "");
+            const next = payload.all
+              ? []
+              : id
+                ? rows.filter((row) => row.id !== id)
+                : conversationId
+                  ? rows.filter((row) => row.conversation_id !== conversationId)
+                  : rows;
+            writeInbox(next);
+            send(200, { ok: true, left: next.length });
+            return;
+          }
           if (payload.action === "read") {
             const conversationId = String(payload.conversationId || "");
             rows.forEach((row) => {

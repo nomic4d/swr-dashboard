@@ -82,8 +82,8 @@ const Index = () => {
   if (!user) return <Navigate to="/auth" replace />;
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <div className="hidden lg:block">
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <div className="hidden h-full lg:block">
         <Sidebar activeTab={activeTab} onTabChange={handleTabChange} />
       </div>
       {mobileMenu && (
@@ -94,7 +94,7 @@ const Index = () => {
           </div>
         </div>
       )}
-      <main className="flex min-h-screen flex-1 flex-col min-w-0 pl-6 pr-6 pt-2 p-1.5 lg:pl-8 lg:pr-8 lg:pt-2 lg:p-2 pb-14 overflow-auto">
+      <main className="h-full min-w-0 flex-1 overflow-y-auto px-6 pb-16 pt-2 lg:px-8">
         <div className="flex items-center justify-between gap-1 min-h-[38px] rounded-lg bg-primary/10 px-2 mb-2">
           <div className="flex items-center gap-1.5 min-w-0 shrink-0">
             <button className="lg:hidden p-1 mr-1 -ml-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" onClick={() => setMobileMenu(!mobileMenu)}>
@@ -156,7 +156,7 @@ const Index = () => {
             )}
           </div>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="pb-4">
         {activeTab === "dashboard" && <DashboardView />}
         {activeTab === "calendar" && <CalendarView />}
         {activeTab === "reminders" && <ReminderSettingsView />}

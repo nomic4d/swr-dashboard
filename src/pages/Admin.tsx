@@ -210,14 +210,14 @@ const Admin = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background flex">
-      <aside className="w-56 bg-sidebar min-h-screen flex flex-col shrink-0">
+    <div className="flex h-dvh overflow-hidden bg-background">
+      <aside className="flex h-full w-56 shrink-0 flex-col bg-sidebar">
         <div className="p-4 border-b border-sidebar-border">
           <h1 className="text-lg font-bold text-sidebar-foreground tracking-tight">
             SWR <span className="text-gradient">Admin</span>
           </h1>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5">
+        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -244,7 +244,7 @@ const Admin = () => {
         </div>
       </aside>
 
-      <main className="flex-1 p-3 lg:p-4 overflow-auto">
+      <main className="h-full min-w-0 flex-1 overflow-y-auto p-3 pb-16 lg:p-4">
         <div className="mx-auto max-w-7xl space-y-3 animate-fade-in">
           {activeTab === "dashboard" && (
             <>

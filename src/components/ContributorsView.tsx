@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -9,15 +9,60 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil } from "lucide-react";
+import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { assertUploadQuota, QUOTA_MESSAGE, rememberUpload } from "@/lib/uploadQuota";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "react-router-dom";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
+import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+
+type Member = { id: string; name: string; email?: string | null };
 
 const CATEGORIES = ["Donation", "Helping the Poor", "Volunteering", "Disaster Relief", "Education", "Health", "Other"];
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  Donation: HandCoins,
+  "Helping the Poor": HandHeart,
+  Volunteering: Users,
+  "Disaster Relief": AlertTriangle,
+  Education: GraduationCap,
+  Health: HeartPulse,
+  Healthcare: HeartPulse,
+  Other: LayoutGrid,
+  Environment: TreePine,
+  "Community Service": Handshake,
+  "Emergency Response": Siren,
+};
+const categoryIcon = (name: string) => CATEGORY_ICONS[name] || LayoutGrid;
+const RECORD_YEAR = 2026;
+const RECORD_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const RECORD_SORTS = [
+  { id: "newest", label: "Newest" },
+  { id: "oldest", label: "Oldest" },
+  { id: "name-asc", label: "Name A–Z" },
+  { id: "name-desc", label: "Name Z–A" },
+  { id: "campaign-asc", label: "Campaign A–Z" },
+  { id: "campaign-desc", label: "Campaign Z–A" },
+  { id: "amount-desc", label: "Amount high" },
+  { id: "amount-asc", label: "Amount low" },
+  { id: "people-desc", label: "Most participants" },
+  { id: "people-asc", label: "Fewest participants" },
+] as const;
+const CAMPAIGN_THUMBS = [
+  { match: /flood/i, src: "/campaigns/flood.jpg" },
+  { match: /food/i, src: "/campaigns/food-distribution.webp" },
+  { match: /medical|health/i, src: "/campaigns/medical-camp.png" },
+  { match: /plant|tree|environment/i, src: "/campaigns/plantation.jpg" },
+  { match: /volunteer/i, src: "/campaigns/volunteer.jpg" },
+  { match: /poor|needy|underprivileged/i, src: "/campaigns/poor-people.jpg" },
+];
+
+const campaignThumbnail = (campaign: { title?: string | null; category?: string | null; description?: string | null; image_url?: string | null }) => {
+  if (campaign.image_url) return campaign.image_url;
+  const text = `${campaign.title || ""} ${campaign.category || ""} ${campaign.description || ""}`;
+  return CAMPAIGN_THUMBS.find((item) => item.match.test(text))?.src || "";
+};
 const AMOUNT_STORE_TITLE = "campaign amount overrides meeting";
 
 type AmountOverride = { raised: number; goal: number };
@@ -69,6 +114,16 @@ const ContributorsView = () => {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null });
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [added, setAdded] = useState<Member[]>([]);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [recordCategory, setRecordCategory] = useState(CATEGORIES[0]);
+  const [recordMonth, setRecordMonth] = useState(11);
+  const [recordSort, setRecordSort] = useState<(typeof RECORD_SORTS)[number]["id"]>("newest");
+  const [recordSearch, setRecordSearch] = useState("");
 
   // Contribute dialog
   const [contribOpen, setContribOpen] = useState(false);
@@ -109,10 +164,170 @@ const ContributorsView = () => {
     },
   });
 
-  const leaderboard = DUMMY_DONORS.map((d) => ({ name: d.name, total: d.total, count: d.count }));
+  const { data: staffTable = [] } = useQuery({
+    queryKey: ["staff"],
+    enabled: open,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("staff").select("id, name, email").eq("is_active", true);
+      if (error) throw error;
+      return (data ?? []) as Member[];
+    },
+  });
 
-  const handleCreate = async () => {
+  const members = useMemo(() => {
+    const seen = new Set(staffTable.map((person) => person.id));
+    return [...staffTable, ...added.filter((person) => !seen.has(person.id))];
+  }, [staffTable, added]);
+  const allPicked = members.length > 0 && picked.length === members.length;
+
+  const leaderboard = DUMMY_DONORS.map((d) => ({ name: d.name, total: d.total, count: d.count }));
+  const recordCategories = useMemo(() => {
+    const extras = campaigns.map((campaign) => campaign.category).filter((category) => category && !CATEGORIES.includes(category));
+    return [...CATEGORIES, ...new Set(extras)];
+  }, [campaigns]);
+  const monthCampaigns = useMemo(() => {
+    return campaigns
+      .filter((campaign) => campaign.category === recordCategory)
+      .map((campaign) => {
+        const gifts = contributions.filter((row) => {
+          if (row.campaign_id !== campaign.id) return false;
+          const date = new Date(row.created_at);
+          return date.getFullYear() === RECORD_YEAR && date.getMonth() === recordMonth;
+        });
+        const people = new Map<string, { name: string; total: number; count: number; latest: number }>();
+        gifts.forEach((row) => {
+          const name = row.contributor_name || "Unknown";
+          const at = new Date(row.created_at).getTime();
+          const current = people.get(name) || { name, total: 0, count: 0, latest: 0 };
+          current.total += Number(row.amount) || 0;
+          current.count += 1;
+          current.latest = Math.max(current.latest, at);
+          people.set(name, current);
+        });
+        const participants = [...people.values()];
+        const total = participants.reduce((sum, person) => sum + person.total, 0);
+        const latest = gifts.reduce((newest, row) => Math.max(newest, new Date(row.created_at).getTime()), 0);
+        return { campaign, participants, total, latest };
+      })
+      .filter((item) => item.participants.length > 0);
+  }, [campaigns, contributions, recordCategory, recordMonth]);
+  const shownCampaigns = useMemo(() => {
+    const query = recordSearch.trim().toLowerCase();
+    const rows = monthCampaigns.flatMap((item) => {
+      const titleHit = item.campaign.title.toLowerCase().includes(query);
+      const participants = query
+        ? item.participants.filter((person) => titleHit || person.name.toLowerCase().includes(query))
+        : item.participants;
+      if (!participants.length) return [];
+      const sortedPeople = [...participants].sort((a, b) => {
+        if (recordSort === "name-asc") return a.name.localeCompare(b.name);
+        if (recordSort === "name-desc") return b.name.localeCompare(a.name);
+        if (recordSort === "amount-asc") return a.total - b.total;
+        if (recordSort === "oldest") return a.latest - b.latest;
+        if (recordSort === "newest") return b.latest - a.latest;
+        return b.total - a.total;
+      });
+      return [{ ...item, participants: sortedPeople, total: sortedPeople.reduce((sum, person) => sum + person.total, 0) }];
+    });
+    return rows.sort((a, b) => {
+      if (recordSort === "oldest") return a.latest - b.latest;
+      if (recordSort === "name-asc") return a.participants[0]?.name.localeCompare(b.participants[0]?.name || "") || 0;
+      if (recordSort === "name-desc") return b.participants[0]?.name.localeCompare(a.participants[0]?.name || "") || 0;
+      if (recordSort === "campaign-asc") return a.campaign.title.localeCompare(b.campaign.title);
+      if (recordSort === "campaign-desc") return b.campaign.title.localeCompare(a.campaign.title);
+      if (recordSort === "amount-asc") return a.total - b.total;
+      if (recordSort === "amount-desc") return b.total - a.total;
+      if (recordSort === "people-asc") return a.participants.length - b.participants.length;
+      if (recordSort === "people-desc") return b.participants.length - a.participants.length;
+      return b.latest - a.latest;
+    });
+  }, [monthCampaigns, recordSearch, recordSort]);
+  const fundedMonths = useMemo(() => {
+    const categoryIds = new Set(campaigns.filter((campaign) => campaign.category === recordCategory).map((campaign) => campaign.id));
+    const months = new Set<number>();
+    contributions.forEach((row) => {
+      if (!categoryIds.has(row.campaign_id)) return;
+      const date = new Date(row.created_at);
+      if (date.getFullYear() === RECORD_YEAR) months.add(date.getMonth());
+    });
+    return months;
+  }, [campaigns, contributions, recordCategory]);
+  const fundingNotes = useMemo(() => {
+    const totals = new Map<string, { month: number; category: string; total: number }>();
+    contributions.forEach((row) => {
+      const date = new Date(row.created_at);
+      if (date.getFullYear() !== RECORD_YEAR) return;
+      const campaign = campaigns.find((item) => item.id === row.campaign_id);
+      const category = campaign?.category || "Other";
+      const key = `${date.getMonth()}|${category}`;
+      const current = totals.get(key) || { month: date.getMonth(), category, total: 0 };
+      current.total += Number(row.amount) || 0;
+      totals.set(key, current);
+    });
+    return [...totals.values()].sort((a, b) => a.month - b.month || a.category.localeCompare(b.category));
+  }, [campaigns, contributions]);
+
+  const closeCampaign = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setMembersOpen(false);
+      setPicked([]);
+    }
+  };
+
+  const openMembers = () => {
+    if (!form.title.trim() || !form.description.trim()) {
+      toast.error("Title aur description likho");
+      return;
+    }
+    setMembersOpen(true);
+  };
+
+  const addMember = async () => {
+    const name = newName.trim();
+    const email = newEmail.trim();
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Naam aur sahi email likho");
+      return;
+    }
+    if (members.some((person) => person.email?.toLowerCase() === email.toLowerCase())) {
+      toast.error("Yeh user pehle se list mein hai");
+      return;
+    }
+    setAdding(true);
+    const { data, error } = await supabase.from("staff").insert({
+      name,
+      email,
+      phone_number: "N/A",
+      is_active: true,
+    }).select("id, name, email").single();
+    setAdding(false);
+    if (error || !data) {
+      toast.error(error?.message || "User add nahi hua");
+      return;
+    }
+    setAdded((current) => [...current, data]);
+    setPicked((current) => [...current, data.id]);
+    setNewName("");
+    setNewEmail("");
+    queryClient.invalidateQueries({ queryKey: ["staff"] });
+    toast.success(`${name} list mein add ho gaya`);
+  };
+
+  const sendCampaign = async () => {
     if (!user) return;
+    const chosen = members.filter((person) => picked.includes(person.id));
+    const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+    if (!chosen.length) {
+      toast.error("Member select karo");
+      return;
+    }
+    if (!emails.length) {
+      toast.error("Select kiye hue logon ke paas email nahi hai");
+      return;
+    }
+    const subject = form.title.trim();
+    const body = [form.description.trim(), `Category: ${form.category}`, form.goal_amount ? `Goal: PKR ${form.goal_amount}` : ""].filter(Boolean).join("\n\n");
     setBusy(true);
     try {
       let imageUrl: string | null = null;
@@ -127,17 +342,35 @@ const ContributorsView = () => {
       }
       const { error } = await supabase.from("campaigns").insert({
         creator_id: user.id,
-        title: form.title,
-        description: form.description,
+        title: subject,
+        description: form.description.trim(),
         category: form.category,
         image_url: imageUrl,
         goal_amount: form.goal_amount ? Number(form.goal_amount) : 0,
       });
       if (error) throw error;
-      toast.success("Campaign created");
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      try {
+        const from = await sendAsAsifOutlook(subject, body, emails);
+        await fetch("/api/inbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "send",
+            authorName: "Asif",
+            body: `${subject}\n\n${body}`,
+            recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
+          }),
+        }).catch(() => null);
+        toast.success(`Campaign ${from} se ${emails.length} members ko chali gayi`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (message !== "SENDER_OFF") throw error;
+        downloadAsifOutlookFile(subject, body, emails);
+        toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo. Email asif@adb.org se chali jayegi.");
+      }
       setForm({ title: "", description: "", category: "Donation", goal_amount: "", file: null });
-      setOpen(false);
+      closeCampaign(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : QUOTA_MESSAGE);
     } finally { setBusy(false); }
@@ -240,26 +473,92 @@ const ContributorsView = () => {
           <p className="text-muted-foreground text-sm mt-1">Donations · helping the needy · volunteering</p>
         </div>
         {user ? (
-          <Dialog open={open} onOpenChange={setOpen}>
+          <Dialog open={open} onOpenChange={closeCampaign}>
             <DialogTrigger asChild>
-              <Button className="gap-2"><Plus className="h-4 w-4" /> Add Contributor</Button>
+              <Button className="gap-2"><Plus className="h-4 w-4" /> Add Campaign</Button>
             </DialogTrigger>
-            <DialogContent className="max-w-lg">
-              <DialogHeader><DialogTitle>New Campaign</DialogTitle></DialogHeader>
-              <div className="space-y-3 pt-2">
-                <div><Label>Title</Label><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
-                <div><Label>Description</Label><Textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
-                <div><Label>Category</Label>
-                  <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-                  </Select>
+            <DialogContent className={`flex w-[calc(100%-1.5rem)] flex-col gap-0 overflow-hidden p-0 ${membersOpen ? "max-w-5xl" : "max-w-lg"}`}>
+              <DialogHeader className="shrink-0 border-b bg-white px-6 py-4 pr-12">
+                <DialogTitle>New Campaign</DialogTitle>
+              </DialogHeader>
+              <div className={`grid ${membersOpen ? "md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]" : ""}`}>
+                <div className="space-y-3 bg-gray-100 px-6 py-4">
+                  <div className="space-y-1.5"><Label>Title</Label><Input className="bg-white" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
+                  <div className="space-y-1.5"><Label>Description</Label><Textarea className="bg-white" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+                  <div className="space-y-1.5"><Label>Category</Label>
+                    <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+                      <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                      <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
+                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} /></div>
+                  {!membersOpen && (
+                    <Button className="w-full" type="button" onClick={openMembers} disabled={!form.title || !form.description || busy}>
+                      Launch this Campaign Now
+                    </Button>
+                  )}
                 </div>
-                <div><Label>Fundraising goal (PKR)</Label><Input type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
-                <div><Label>Image (optional)</Label><Input type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} /></div>
-                <Button className="w-full" onClick={handleCreate} disabled={!form.title || !form.description || busy}>
-                  {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Create Campaign
-                </Button>
+                {membersOpen && (
+                  <div className="relative border-t bg-gray-100 md:border-l md:border-t-0">
+                  <div className="flex max-h-[70vh] min-h-0 flex-col md:absolute md:inset-0 md:max-h-none">
+                    <div className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div>
+                        <p className="text-sm font-semibold">Team members</p>
+                        <p className="text-xs text-muted-foreground">{picked.length} selected · {members.length} staff</p>
+                      </div>
+                      <button type="button" className="text-sm font-medium text-primary" onClick={() => setPicked(allPicked ? [] : members.map((person) => person.id))}>
+                        {allPicked ? "Clear" : "Select all"}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] gap-2 px-4 pb-3">
+                      <Input className="bg-white" value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Name" />
+                      <Input
+                        className="bg-white"
+                        type="email"
+                        value={newEmail}
+                        onChange={(event) => setNewEmail(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addMember(); } }}
+                        placeholder="email@adb.org"
+                      />
+                      <Button type="button" variant="outline" className="gap-2" onClick={addMember} disabled={adding}>
+                        <UserPlus className="h-4 w-4" /> {adding ? "Adding..." : "Add"}
+                      </Button>
+                    </div>
+                    <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
+                      {members.map((person) => {
+                        const selected = picked.includes(person.id);
+                        return (
+                          <label key={person.id} className={`flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 ${selected ? "bg-orange-50" : "hover:bg-background"}`}>
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 accent-orange-500"
+                              checked={selected}
+                              onChange={(event) => setPicked((current) => event.target.checked ? [...current, person.id] : current.filter((id) => id !== person.id))}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium">{person.name}</span>
+                              <span className="block truncate text-xs text-muted-foreground">{person.email || "No email"}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                      {members.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">Abhi koi member nahi.</p>}
+                    </div>
+                    <div className="border-t bg-gray-100 p-3">
+                      <Button
+                        type="button"
+                        className="w-full gap-2 bg-orange-500 text-white hover:bg-orange-600 disabled:bg-orange-200 disabled:text-orange-950/50"
+                        onClick={sendCampaign}
+                        disabled={busy || picked.length === 0}
+                      >
+                        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                        {picked.length > 0 ? `Send to ${picked.length}` : "Select members to send"}
+                      </Button>
+                    </div>
+                  </div>
+                  </div>
+                )}
               </div>
             </DialogContent>
           </Dialog>
@@ -269,10 +568,11 @@ const ContributorsView = () => {
       </div>
 
       <Tabs defaultValue="campaigns" className="w-full">
-        <TabsList className="grid grid-cols-3 max-w-md">
-          <TabsTrigger value="campaigns" className="gap-1.5"><Heart className="h-3.5 w-3.5" /> Campaigns</TabsTrigger>
-          <TabsTrigger value="leaderboard" className="gap-1.5"><Trophy className="h-3.5 w-3.5" /> Top Donors</TabsTrigger>
-          <TabsTrigger value="recent" className="gap-1.5"><HandHeart className="h-3.5 w-3.5" /> Recent</TabsTrigger>
+        <TabsList className={`grid h-16 w-full rounded-[4px] border-b-4 border-orange-700 bg-slate-100 p-1 ${canEditAmounts ? "grid-cols-4" : "grid-cols-3"}`}>
+          <TabsTrigger value="campaigns" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Heart className="h-4 w-4" /> Campaign</TabsTrigger>
+          {canEditAmounts && <TabsTrigger value="records" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Users className="h-4 w-4" /> Donor Records</TabsTrigger>}
+          <TabsTrigger value="recent" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><HandHeart className="h-4 w-4" /> Recent Donations</TabsTrigger>
+          <TabsTrigger value="leaderboard" className="h-full gap-2 rounded-[4px] text-base font-semibold text-slate-500 data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-md"><Trophy className="h-4 w-4" /> Top Donors</TabsTrigger>
         </TabsList>
 
         <TabsContent value="campaigns" className="mt-4">
@@ -287,9 +587,10 @@ const ContributorsView = () => {
                 const goal = Number(c.goal_amount) || 0;
                 const raised = Number(c.raised_amount) || 0;
                 const pct = goal > 0 ? Math.min(100, (raised / goal) * 100) : 0;
+                const thumb = campaignThumbnail(c);
                 return (
                   <div key={c.id} className="glass-card rounded-xl overflow-hidden animate-slide-up flex flex-col" style={{ animationDelay: `${i * 60}ms` }}>
-                    {c.image_url && <img src={c.image_url} alt={c.title} loading="lazy" className="w-full h-40 object-cover" />}
+                    {thumb && <img src={thumb} alt={c.title} loading="lazy" className="w-full h-40 object-cover" />}
                     <div className="p-4 space-y-2 flex-1 flex flex-col">
                       <div className="flex items-center justify-between">
                         <span className="text-xs bg-secondary text-secondary-foreground px-2 py-0.5 rounded-full">{c.category}</span>
@@ -389,6 +690,101 @@ const ContributorsView = () => {
             </div>
           )}
         </TabsContent>
+
+        {canEditAmounts && (
+          <TabsContent value="records" className="mt-4">
+            <div className="flex min-h-[520px] overflow-hidden rounded-xl border bg-card">
+              <aside className="w-60 shrink-0 overflow-y-auto bg-primary p-3 text-white">
+                <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-white/70">Category</p>
+                {recordCategories.map((category) => {
+                  const Icon = categoryIcon(category);
+                  const selected = recordCategory === category;
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => setRecordCategory(category)}
+                      className={`mb-1 flex w-full items-center gap-2.5 rounded-[4px] px-3 py-2.5 text-left text-sm font-semibold ${selected ? "bg-white text-primary" : "text-white hover:bg-white/15"}`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="min-w-0 leading-tight">{category}</span>
+                    </button>
+                  );
+                })}
+              </aside>
+              <div className="min-w-0 flex-1 p-4">
+                <div className="flex items-center gap-2">
+                  <p className="shrink-0 text-sm font-semibold text-foreground">{RECORD_YEAR}</p>
+                  <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+                    {RECORD_MONTHS.map((label, index) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setRecordMonth(index)}
+                        className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ${recordMonth === index ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}
+                      >
+                        {label}
+                        {fundedMonths.has(index) && <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-orange-500 text-[10px] font-bold leading-none text-white" aria-label="Funding received">!</span>}
+                      </button>
+                    ))}
+                  </div>
+                  <Input className="h-8 w-36 shrink-0 bg-white" value={recordSearch} onChange={(event) => setRecordSearch(event.target.value)} placeholder="Search name" />
+                  <Select value={recordSort} onValueChange={(value) => setRecordSort(value as (typeof RECORD_SORTS)[number]["id"])}>
+                    <SelectTrigger className="h-8 w-40 shrink-0 bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {RECORD_SORTS.map((option) => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="mt-3 text-sm text-muted-foreground">{recordCategory} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
+                {shownCampaigns.length === 0 ? (
+                  <div className="py-16 text-center text-sm text-muted-foreground">Is month is category mein koi contribution nahi.</div>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    {shownCampaigns.map(({ campaign, participants }) => {
+                      const thumb = campaignThumbnail(campaign);
+                      return (
+                        <div key={campaign.id} className="overflow-hidden rounded-[4px] border bg-white shadow-sm">
+                          <div className="flex items-center gap-3 border-b bg-slate-50 px-4 py-3">
+                            {thumb && <img src={thumb} alt="" className="h-12 w-16 shrink-0 rounded-[4px] object-cover" />}
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-foreground">{campaign.title}</p>
+                              <p className="text-xs text-muted-foreground">{campaign.category}</p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700">{participants.length} participant{participants.length > 1 ? "s" : ""}</span>
+                          </div>
+                          {participants.map((person) => (
+                            <div key={person.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{person.name.slice(0, 1).toUpperCase()}</span>
+                                <p className="truncate text-sm font-medium text-foreground">{person.name}</p>
+                              </div>
+                              <p className="text-sm font-semibold text-primary">PKR {person.total.toLocaleString()}</p>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="mt-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950">
+              <p className="font-semibold">Note</p>
+              {fundingNotes.length === 0 ? (
+                <p className="mt-1">{RECORD_YEAR} mein abhi kisi category mein contribution nahi hua.</p>
+              ) : (
+                <ul className="mt-1 space-y-1">
+                  {fundingNotes.map((note) => (
+                    <li key={`${note.month}-${note.category}`}>
+                      {RECORD_MONTHS[note.month]} {RECORD_YEAR} mein {note.category} category mein PKR {note.total.toLocaleString()} contribution hua.
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </TabsContent>
+        )}
       </Tabs>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>

@@ -1,12 +1,19 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { format } from "date-fns";
-import { CalendarDays, MapPin, PencilLine, Phone, UserRound, Clock3, BedDouble, Navigation } from "lucide-react";
+import { CalendarDays, MapPin, PencilLine, Phone, UserRound, Clock3, BedDouble, Navigation, Send, UserPlus, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { restrictedKeywords, themeForEvent } from "./CalendarView";
 import FizzySparks from "./FizzySparks";
+import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+
+type Member = { id: string; name: string; email?: string | null };
 
 const DETAIL_LABELS = ["Organizer Phone", "Location Link", "Departure Time", "Arrival Time", "Night Stay", "Category", "Timings", "Organizer"];
 
@@ -48,9 +55,127 @@ interface CalendarEventModalProps {
   onSave: () => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
+  openNotify?: boolean;
 }
 
-const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, form, onFormChange, onSave, onStartEdit, onCancelEdit }: CalendarEventModalProps) => {
+const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, form, onFormChange, onSave, onStartEdit, onCancelEdit, openNotify }: CalendarEventModalProps) => {
+  const queryClient = useQueryClient();
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [added, setAdded] = useState<Member[]>([]);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setMembersOpen(false);
+      return;
+    }
+    if (openNotify) setMembersOpen(true);
+  }, [open, openNotify]);
+  const { data: staffTable = [] } = useQuery({
+    queryKey: ["staff"],
+    enabled: open && isEditing,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("staff").select("id, name, email").eq("is_active", true);
+      if (error) throw error;
+      return (data ?? []) as Member[];
+    },
+  });
+  const members = useMemo(() => {
+    const seen = new Set(staffTable.map((person) => person.id));
+    return [...staffTable, ...added.filter((person) => !seen.has(person.id))];
+  }, [staffTable, added]);
+  const allPicked = members.length > 0 && picked.length === members.length;
+
+  const closeDialog = (next: boolean) => {
+    if (!next) setMembersOpen(false);
+    onOpenChange(next);
+  };
+
+  const addMember = async () => {
+    const name = newName.trim();
+    const email = newEmail.trim();
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Naam aur sahi email likho");
+      return;
+    }
+    if (members.some((person) => person.email?.toLowerCase() === email.toLowerCase())) {
+      toast.error("Yeh user pehle se list mein hai");
+      return;
+    }
+    setAdding(true);
+    const { data, error } = await supabase.from("staff").insert({
+      name,
+      email,
+      phone_number: "N/A",
+      is_active: true,
+    }).select("id, name, email").single();
+    setAdding(false);
+    if (error || !data) {
+      toast.error(error?.message || "User add nahi hua");
+      return;
+    }
+    setAdded((current) => [...current, data]);
+    setPicked((current) => [...current, data.id]);
+    setNewName("");
+    setNewEmail("");
+    queryClient.invalidateQueries({ queryKey: ["staff"] });
+    toast.success(`${name} list mein add ho gaya`);
+  };
+
+  const sendNotice = async () => {
+    const chosen = members.filter((person) => picked.includes(person.id));
+    const emails = [...new Set(chosen.map((person) => person.email?.trim() || "").filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+    if (!chosen.length) {
+      toast.error("Member select karo");
+      return;
+    }
+    if (!emails.length) {
+      toast.error("Select kiye hue logon ke paas email nahi hai");
+      return;
+    }
+    const subject = `Calendar: ${(form.title || event?.title || "Event").trim()}`;
+    const body = [
+      form.title || event?.title,
+      form.event_date ? `Date: ${form.event_date}` : "",
+      form.timings ? `Timings: ${form.timings}` : "",
+      form.location ? `Location: ${form.location}` : "",
+      form.departure_time ? `Departure: ${form.departure_time}` : "",
+      form.arrival_time ? `Arrival: ${form.arrival_time}` : "",
+      form.description ? form.description : "",
+    ].filter(Boolean).join("\n\n");
+    setSending(true);
+    try {
+      const from = await sendAsAsifOutlook(subject, body, emails);
+      await fetch("/api/inbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send",
+          authorName: "Asif",
+          body: `${subject}\n\n${body}`,
+          recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
+        }),
+      }).catch(() => null);
+      toast.success(`Notification ${from} se ${emails.length} members ko chali gayi`);
+      setMembersOpen(false);
+      setPicked([]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message !== "SENDER_OFF") {
+        toast.error(message || "Email nahi gayi");
+      } else {
+        downloadAsifOutlookFile(subject, body, emails);
+        toast.success("Send-Asif-Email.bat download ho gayi. Asif ke Windows par us file ko double-click karo.");
+        setMembersOpen(false);
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
   if (!event) return null;
   const details = readEventCopy(event);
   const theme = themeForEvent(event);
@@ -72,8 +197,8 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
     : "";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl overflow-hidden p-0 [&>button]:z-30">
+    <Dialog open={open} onOpenChange={closeDialog}>
+      <DialogContent className={`overflow-hidden p-0 [&>button]:z-30 !top-[calc(50%-50px)] ${isEditing && membersOpen ? "max-w-6xl" : "max-w-3xl"}`}>
         {showSparks && <FizzySparks />}
         <div className={`relative bg-gradient-to-br ${theme.gradient} px-6 py-5 text-white`}>
           <div className="absolute -right-6 -top-8 opacity-20">
@@ -87,9 +212,10 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
             )}
           </DialogHeader>
         </div>
-        <div className="space-y-4 p-6">
+        <div className={isEditing && membersOpen ? "grid md:grid-cols-[65%_35%]" : "space-y-4 p-6"}>
         {canManage && isEditing ? (
-          <div className="space-y-4">
+          <>
+          <div className={`space-y-4 ${membersOpen ? "p-6" : ""}`}>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Event title</label>
@@ -144,11 +270,57 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" onClick={onCancelEdit}>Cancel</Button>
-              <Button className="gap-2" onClick={onSave} disabled={restrictedKeywords.some((k) => (form.title || "").trim().toLowerCase().includes(k))}><PencilLine className="h-4 w-4" /> Update Event</Button>
+            <div className="flex flex-nowrap items-center justify-end gap-2">
+              <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={onCancelEdit}>Cancel</Button>
+              <Button type="button" className="shrink-0 gap-2 whitespace-nowrap bg-orange-500 text-white hover:bg-orange-600" onClick={() => setMembersOpen(true)}>
+                <Send className="h-4 w-4" /> Send Calendar notification to team
+              </Button>
+              <Button className="shrink-0 gap-2 whitespace-nowrap" onClick={onSave} disabled={restrictedKeywords.some((k) => (form.title || "").trim().toLowerCase().includes(k))}><PencilLine className="h-4 w-4" /> Update Event</Button>
             </div>
           </div>
+          {membersOpen && (
+            <div className="flex min-h-0 flex-col border-t bg-gray-100 md:border-l md:border-t-0">
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold">Team members</p>
+                  <p className="text-xs text-muted-foreground">{picked.length} selected · {members.length} staff</p>
+                </div>
+                <button type="button" className="text-sm font-medium text-primary" onClick={() => setPicked(allPicked ? [] : members.map((person) => person.id))}>
+                  {allPicked ? "Clear" : "Select all"}
+                </button>
+              </div>
+              <div className="space-y-2 px-4 pb-3">
+                <Input className="bg-white" value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Name" />
+                <div className="flex gap-2">
+                  <Input className="bg-white" type="email" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addMember(); } }} placeholder="email@adb.org" />
+                  <Button type="button" variant="outline" className="shrink-0 gap-2 bg-white" onClick={addMember} disabled={adding}>
+                    <UserPlus className="h-4 w-4" /> {adding ? "..." : "Add"}
+                  </Button>
+                </div>
+              </div>
+              <div className="max-h-[420px] space-y-0.5 overflow-y-auto px-3 pb-3">
+                {members.map((person) => {
+                  const selected = picked.includes(person.id);
+                  return (
+                    <label key={person.id} className={`flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 ${selected ? "bg-orange-50" : "hover:bg-white"}`}>
+                      <input type="checkbox" className="h-4 w-4 accent-orange-500" checked={selected} onChange={(event) => setPicked((current) => event.target.checked ? [...current, person.id] : current.filter((id) => id !== person.id))} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{person.name}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{person.email || "No email"}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="border-t bg-gray-100 p-3">
+                <Button type="button" className="w-full gap-2 bg-orange-500 text-white hover:bg-orange-600" onClick={sendNotice} disabled={sending || picked.length === 0}>
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  {picked.length > 0 ? `Send to ${picked.length}` : "Select members to send"}
+                </Button>
+              </div>
+            </div>
+          )}
+          </>
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
