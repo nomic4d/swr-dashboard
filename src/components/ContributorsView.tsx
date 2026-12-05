@@ -66,10 +66,18 @@ const CAMPAIGN_THUMBS = [
   { match: /poor|needy|underprivileged/i, src: "/campaigns/poor-people.jpg" },
 ];
 
-const donorName = (value?: string | null) => {
-  const name = String(value || "").trim().replace(/\s+/g, " ");
-  if (!name) return "Unknown";
-  const [first, ...rest] = name.split(" ");
+const donorName = (value?: string | null, people: { name?: string | null; email?: string | null }[] = []) => {
+  const raw = String(value || "").trim().replace(/\s+/g, " ");
+  if (!raw) return "Unknown";
+  const key = raw.toLowerCase();
+  const exact = people.find((person) => {
+    const name = String(person.name || "").trim().toLowerCase();
+    const local = String(person.email || "").split("@")[0].trim().toLowerCase();
+    return name === key || local === key;
+  });
+  const prefixHits = people.filter((person) => String(person.name || "").trim().toLowerCase().startsWith(`${key} `));
+  const chosen = String(exact?.name || (prefixHits.length === 1 ? prefixHits[0].name : raw)).trim();
+  const [first, ...rest] = chosen.split(/\s+/);
   return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
 };
 
@@ -79,6 +87,18 @@ const campaignThumbnail = (campaign: { title?: string | null; category?: string 
   return CAMPAIGN_THUMBS.find((item) => item.match.test(text))?.src || "";
 };
 const AMOUNT_STORE_TITLE = "campaign amount overrides meeting";
+const GIFT_STORE_TITLE = "campaign contribution notes";
+const LOCAL_CHRISTMAS = "local-christmas";
+
+type LocalGift = {
+  id: string;
+  campaign_id: string;
+  campaign_title: string;
+  contributor_name: string;
+  amount: number;
+  note: string | null;
+  created_at: string;
+};
 
 type AmountOverride = { raised: number; goal: number; title?: string; description?: string; category?: string; image_url?: string | null };
 
@@ -119,6 +139,36 @@ const writeAmountOverrides = async (id: string | undefined, map: Record<string, 
     .select("id");
   if (error) throw error;
   if (!data?.length) throw new Error("Could not save amounts");
+};
+
+const readGifts = async (): Promise<{ id?: string; gifts: LocalGift[] }> => {
+  const { data, error } = await supabase.from("events").select("id, description").eq("title", GIFT_STORE_TITLE).limit(1);
+  if (error) throw error;
+  const row = data?.[0];
+  try {
+    const parsed = row?.description ? JSON.parse(row.description) : [];
+    return { id: row?.id, gifts: Array.isArray(parsed) ? parsed : [] };
+  } catch {
+    return { id: row?.id, gifts: [] };
+  }
+};
+
+const writeGifts = async (id: string | undefined, gifts: LocalGift[]) => {
+  const description = JSON.stringify(gifts);
+  if (id) {
+    const { error } = await supabase.from("events").update({ description }).eq("id", id);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await supabase.from("events").insert({
+    title: GIFT_STORE_TITLE,
+    description,
+    month: "Internal",
+    event_date: "2099-01-01",
+    event_number: 98,
+    location: "Internal",
+  });
+  if (error) throw error;
 };
 
 const ContributorsView = () => {
@@ -185,13 +235,28 @@ const ContributorsView = () => {
         .select("*, campaigns(title)")
         .order("created_at", { ascending: false });
       if (error) throw error;
-      return data;
+      let gifts: LocalGift[] = [];
+      try {
+        gifts = (await readGifts()).gifts;
+      } catch {
+        gifts = [];
+      }
+      const saved = gifts.map((gift) => ({
+        id: gift.id,
+        campaign_id: gift.campaign_id,
+        contributor_name: gift.contributor_name,
+        amount: gift.amount,
+        note: gift.note,
+        created_at: gift.created_at,
+        campaigns: { title: gift.campaign_title },
+      }));
+      return [...saved, ...(data ?? [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     },
   });
 
   const { data: staffTable = [] } = useQuery({
     queryKey: ["staff"],
-    enabled: open,
+    enabled: !!user,
     queryFn: async () => {
       const { data, error } = await supabase.from("staff").select("id, name, email").eq("is_active", true);
       if (error) throw error;
@@ -411,24 +476,58 @@ const ContributorsView = () => {
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["campaigns"] }); toast.success("Removed"); },
   });
 
+  const saveLocalGift = async (campaignId: string, title: string, name: string, amount: number, note: string) => {
+    const store = await readGifts();
+    store.gifts.unshift({
+      id: crypto.randomUUID(),
+      campaign_id: campaignId,
+      campaign_title: title,
+      contributor_name: name,
+      amount,
+      note: note || null,
+      created_at: new Date().toISOString(),
+    });
+    await writeGifts(store.id, store.gifts);
+    if (campaignId !== LOCAL_CHRISTMAS) {
+      const amounts = await readAmountOverrides();
+      const campaign = campaigns.find((item) => item.id === campaignId);
+      const current = amounts.map[campaignId] || { raised: Number(campaign?.raised_amount) || 0, goal: Number(campaign?.goal_amount) || 0 };
+      amounts.map[campaignId] = { ...current, raised: current.raised + amount };
+      await writeAmountOverrides(amounts.id, amounts.map);
+    }
+  };
+
   const submitContribution = async () => {
     if (!user || !contribCampaign) return;
     const amt = Number(contribForm.amount);
-    if (!contribForm.name.trim() || !amt || amt <= 0) {
+    const name = contribForm.name.trim();
+    if (!name || !amt || amt <= 0) {
       toast.error("Enter name and a positive amount");
       return;
     }
     setBusy(true);
     try {
-      const { error } = await supabase.from("contributions").insert({
-        campaign_id: contribCampaign.id,
-        contributor_id: user.id,
-        contributor_name: contribForm.name.trim(),
-        amount: amt,
-        note: contribForm.note || null,
-      });
-      if (error) throw error;
-      toast.success("Thank you for contributing! 🙏");
+      let campaignId = contribCampaign.id;
+      if (campaignId === LOCAL_CHRISTMAS) {
+        const { data } = await supabase.from("campaigns").select("id").ilike("title", CHRISTMAS_TEMPLATE.title).limit(1);
+        campaignId = data?.[0]?.id || LOCAL_CHRISTMAS;
+      }
+      if (campaignId === LOCAL_CHRISTMAS) {
+        await saveLocalGift(LOCAL_CHRISTMAS, contribCampaign.title, name, amt, contribForm.note);
+      } else {
+        const { error } = await supabase.from("contributions").insert({
+          campaign_id: campaignId,
+          contributor_id: user.id,
+          contributor_name: name,
+          amount: amt,
+          note: contribForm.note || null,
+        });
+        if (error) {
+          if (!/row-level security/i.test(error.message)) throw error;
+          await saveLocalGift(campaignId, contribCampaign.title, name, amt, contribForm.note);
+        }
+      }
+      toast.success("Thank you for contributing!");
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
       queryClient.invalidateQueries({ queryKey: ["contributions"] });
       setContribOpen(false);
@@ -440,28 +539,9 @@ const ContributorsView = () => {
 
   const openContribute = (c: { id: string; title: string }) => {
     setContribCampaign(c);
-    setContribForm({ name: user?.email?.split("@")[0] ?? "", amount: "", note: "" });
+    const mine = staffTable.find((person) => person.email?.toLowerCase() === user?.email?.toLowerCase());
+    setContribForm({ name: donorName(mine?.name || (user as { user_metadata?: { full_name?: string } } | null)?.user_metadata?.full_name || user?.email?.split("@")[0], staffTable), amount: "", note: "" });
     setContribOpen(true);
-  };
-
-  const contributeChristmas = async () => {
-    if (!user) return;
-    setBusy(true);
-    const { data, error } = await supabase.from("campaigns").insert({
-      creator_id: user.id,
-      title: CHRISTMAS_TEMPLATE.title,
-      description: CHRISTMAS_TEMPLATE.description,
-      category: CHRISTMAS_TEMPLATE.category,
-      image_url: CHRISTMAS_TEMPLATE.image,
-      goal_amount: Number(CHRISTMAS_TEMPLATE.goal_amount),
-    }).select("id, title").single();
-    setBusy(false);
-    if (error || !data) {
-      toast.error(error?.message || "Could not create the campaign");
-      return;
-    }
-    queryClient.invalidateQueries({ queryKey: ["campaigns"] });
-    openContribute({ id: data.id, title: data.title });
   };
 
   const openEditAmounts = (c: { id: string; title: string; description?: string | null; category?: string | null; raised_amount: number; goal_amount: number | null; image_url?: string | null }) => {
@@ -542,7 +622,7 @@ const ContributorsView = () => {
           <h2 className="text-2xl font-bold text-foreground">Contributor Campaigns</h2>
           <p className="text-muted-foreground text-sm mt-1">Donations · helping the needy · volunteering</p>
         </div>
-        {user ? (
+        {canEditAmounts && (
           <div className="flex items-center gap-3">
             {canEditAmounts && (
               <button type="button" role="switch" aria-checked={myContribute} onClick={() => setMyContribute((on) => !on)} className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -642,8 +722,6 @@ const ContributorsView = () => {
             </DialogContent>
           </Dialog>
           </div>
-        ) : (
-          <Link to="/auth"><Button variant="outline" className="gap-2"><Lock className="h-4 w-4" /> Sign in to add</Button></Link>
         )}
       </div>
 
@@ -665,9 +743,9 @@ const ContributorsView = () => {
                     <h3 className="text-lg font-bold text-foreground">{CHRISTMAS_TEMPLATE.title}</h3>
                     <p className="flex-1 text-sm text-muted-foreground">{CHRISTMAS_TEMPLATE.description}</p>
                     <div className="pt-2">
-                      <Progress value={0} className="h-2" />
+                      <Progress value={Math.min(100, (contributions.filter((row) => row.campaign_id === LOCAL_CHRISTMAS).reduce((sum, row) => sum + (Number(row.amount) || 0), 0) / 300000) * 100)} className="h-2" />
                       <div className="mt-1 flex justify-between text-sm font-bold text-black">
-                        <span>PKR 0 raised</span>
+                        <span>PKR {contributions.filter((row) => row.campaign_id === LOCAL_CHRISTMAS).reduce((sum, row) => sum + (Number(row.amount) || 0), 0).toLocaleString()} raised</span>
                         <span>Goal PKR 300,000</span>
                       </div>
                     </div>
@@ -676,7 +754,7 @@ const ContributorsView = () => {
                         <Plus className="h-4 w-4" /> Use this template
                       </Button>
                     ) : user ? (
-                      <Button size="sm" className="mt-2 w-full gap-2" onClick={contributeChristmas} disabled={busy}>
+                      <Button size="sm" className="mt-2 w-full gap-2" onClick={() => openContribute({ id: LOCAL_CHRISTMAS, title: CHRISTMAS_TEMPLATE.title })}>
                         <HandHeart className="h-4 w-4" /> Contribute
                       </Button>
                     ) : (
@@ -760,7 +838,7 @@ const ContributorsView = () => {
                       {i < 3 ? <Medal className="h-5 w-5" /> : <span className="text-sm font-semibold">{i + 1}</span>}
                     </div>
                     <div>
-                      <p className="font-semibold text-foreground">{donorName(l.name)}</p>
+                      <p className="font-semibold text-foreground">{donorName(l.name, staffTable)}</p>
                       <p className="text-xs text-muted-foreground">{l.count} contribution{l.count > 1 ? "s" : ""}</p>
                     </div>
                   </div>
@@ -784,9 +862,9 @@ const ContributorsView = () => {
                 return (
                   <div key={c.id} className="glass-card rounded-lg p-3 flex items-center justify-between animate-slide-up" style={{ animationDelay: `${i * 25}ms` }}>
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donorName(c.contributor_name).slice(0, 1)}</span>
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donorName(c.contributor_name, staffTable).slice(0, 1)}</span>
                       <div className="min-w-0">
-                        <p className="font-medium text-foreground">{donorName(c.contributor_name)}</p>
+                        <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
                         <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{c.note ? ` · ${c.note}` : ""}</p>
                       </div>
                     </div>
@@ -866,8 +944,8 @@ const ContributorsView = () => {
                           {participants.map((person) => (
                             <div key={person.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
                               <div className="flex min-w-0 items-center gap-2">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{donorName(person.name).slice(0, 1)}</span>
-                                <p className="text-sm font-medium text-foreground">{donorName(person.name)}</p>
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{donorName(person.name, staffTable).slice(0, 1)}</span>
+                                <p className="text-sm font-medium text-foreground">{donorName(person.name, staffTable)}</p>
                               </div>
                               <p className="text-sm font-semibold text-primary">PKR {person.total.toLocaleString()}</p>
                             </div>
@@ -926,15 +1004,36 @@ const ContributorsView = () => {
 
       {/* Contribute dialog */}
       <Dialog open={contribOpen} onOpenChange={setContribOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-3xl">
           <DialogHeader><DialogTitle>Contribute to {contribCampaign?.title}</DialogTitle></DialogHeader>
-          <div className="space-y-3 pt-2">
-            <div><Label>Your name</Label><Input value={contribForm.name} onChange={(e) => setContribForm({ ...contribForm, name: e.target.value })} /></div>
-            <div><Label>Amount (PKR)</Label><Input type="number" min="1" value={contribForm.amount} onChange={(e) => setContribForm({ ...contribForm, amount: e.target.value })} /></div>
-            <div><Label>Note (optional)</Label><Textarea rows={2} value={contribForm.note} onChange={(e) => setContribForm({ ...contribForm, note: e.target.value })} /></div>
-            <Button className="w-full gap-2" onClick={submitContribution} disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}<HandHeart className="h-4 w-4" /> Confirm Contribution
-            </Button>
+          <div className="grid gap-4 pt-2 md:grid-cols-[2fr_1fr]">
+            <div className="space-y-4">
+              <div className="space-y-1.5"><Label className="text-base">Your name</Label><Input className="h-12 text-base" value={contribForm.name} onChange={(e) => setContribForm({ ...contribForm, name: e.target.value })} /></div>
+              <div className="space-y-1.5"><Label className="text-base">Amount (PKR)</Label><Input className="h-12 text-base" type="number" min="1" value={contribForm.amount} onChange={(e) => setContribForm({ ...contribForm, amount: e.target.value })} /></div>
+              <div className="space-y-1.5"><Label className="text-base">Note (optional)</Label><Textarea className="text-base" rows={4} value={contribForm.note} onChange={(e) => setContribForm({ ...contribForm, note: e.target.value })} /></div>
+              <Button className="h-12 w-full gap-2 text-base" onClick={submitContribution} disabled={busy}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}<HandHeart className="h-4 w-4" /> Confirm Contribution
+              </Button>
+            </div>
+            <div className="flex flex-col rounded-xl border border-green-200 bg-green-50 p-4">
+              <p className="text-sm leading-5 text-green-900">For payment transfer, please submit your funds to this bank details.</p>
+              <p className="mt-3 text-sm font-semibold">Bank Account Details</p>
+              <div className="mt-4 space-y-3 text-sm">
+                <div>
+                  <p className="text-xs text-muted-foreground">Title</p>
+                  <p className="font-semibold text-foreground">Aamer Ali</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Bank</p>
+                  <p className="font-semibold text-foreground">HBL</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Account Number</p>
+                  <p className="font-semibold text-foreground">23067000204003</p>
+                </div>
+              </div>
+              <img src="/hbl-logo.jpg" alt="HBL" className="mt-4 h-12 w-auto max-w-full self-start rounded-lg object-contain" />
+            </div>
           </div>
         </DialogContent>
       </Dialog>

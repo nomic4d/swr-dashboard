@@ -71,6 +71,17 @@ const Index = () => {
     },
     enabled: !!user?.email,
   });
+  const { data: staffName } = useQuery({
+    queryKey: ["my-staff-name", user?.email],
+    queryFn: async () => {
+      if (!user?.email) return null;
+      const { data } = await supabase.from("staff").select("name").ilike("email", user.email).limit(1);
+      return data?.[0]?.name || (user as { user_metadata?: { full_name?: string } }).user_metadata?.full_name || null;
+    },
+    enabled: !!user?.email,
+  });
+  const displayName = staffName || user?.email?.split("@")[0] || "User";
+  const nameInitials = displayName.split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase() || initials;
 
   const handleTabChange = (tab: string) => {
     if ((tab === "staff" || tab === "budget") && !canAccessManager(role)) return;
@@ -121,10 +132,10 @@ const Index = () => {
                   <button className="flex items-center gap-1.5 rounded-[8px] border bg-card/80 px-1.5 py-0.5 shadow-sm outline-none transition-colors hover:bg-card">
                     <Avatar className="h-6 w-6 rounded-[8px]">
                       <AvatarImage src={profile?.avatar_url || ""} className="rounded-[8px]" />
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-[8px] text-[9px]">{initials}</AvatarFallback>
+                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-[8px] text-[9px]">{nameInitials}</AvatarFallback>
                     </Avatar>
                     <div className="min-w-0 text-left leading-none hidden sm:block">
-                      <p className="text-[10px] font-semibold text-foreground leading-tight">{user.email?.split("@")[0] || "User"}</p>
+                      <p className="whitespace-nowrap text-[10px] font-semibold text-foreground leading-tight">{displayName}</p>
                       <p className="text-[8px] uppercase tracking-wide text-muted-foreground leading-tight">{role}</p>
                     </div>
                   </button>
@@ -132,7 +143,7 @@ const Index = () => {
                 <DropdownMenuContent align="end" className="w-48">
                   <DropdownMenuLabel className="font-normal py-1.5">
                     <div className="flex flex-col">
-                      <p className="text-xs font-medium leading-none">{user.email?.split("@")[0] || "User"}</p>
+                      <p className="text-xs font-medium leading-none">{displayName}</p>
                       <p className="text-[10px] leading-none text-muted-foreground mt-0.5">{user.email}</p>
                     </div>
                   </DropdownMenuLabel>

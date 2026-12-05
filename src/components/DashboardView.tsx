@@ -114,7 +114,7 @@ const DashboardView = () => {
       <div>
         <h2 className="text-2xl font-light text-foreground/70">
           Hello, {new Date().getHours() < 12 ? "Good Morning" : new Date().getHours() < 17 ? "Good Afternoon" : "Good Evening"},{" "}
-          <span className="font-bold text-foreground">{user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Member"}</span>
+          <span className="font-bold text-foreground">{staff.find((person) => person.email?.toLowerCase() === user?.email?.toLowerCase())?.name || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Member"}</span>
         </h2>
         <p className="text-muted-foreground text-sm mt-1">SWR Yearly Calendar 2026 Overview</p>
       </div>
