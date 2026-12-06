@@ -59,7 +59,9 @@ export async function getUsedBytes(userId: string) {
 
 export async function assertUploadQuota(userId: string, incomingBytes: number, replaceBytes = 0) {
   const { data } = await supabase.auth.getUser();
-  const quota = quotaForEmail(data.user?.email);
+  const sessionUser = data.user ?? (await supabase.auth.getSession()).data.session?.user;
+  const quota = quotaForEmail(sessionUser?.email, sessionUser?.user_metadata?.role as string | undefined);
+  if (!Number.isFinite(quota)) return;
   const used = await getUsedBytes(userId);
   if (exceedsQuota(used, incomingBytes, replaceBytes, quota)) {
     throw new Error(QUOTA_MESSAGE);

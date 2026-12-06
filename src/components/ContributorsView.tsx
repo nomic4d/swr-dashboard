@@ -465,7 +465,8 @@ const ContributorsView = () => {
       setForm(emptyForm);
       closeCampaign(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : QUOTA_MESSAGE);
+      const message = e instanceof Error ? e.message : (e && typeof e === "object" && "message" in e ? String((e as { message?: string }).message || "") : "");
+      toast.error(message || "Could not send the campaign");
     } finally { setBusy(false); }
   };
 
