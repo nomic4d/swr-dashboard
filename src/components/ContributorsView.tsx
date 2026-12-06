@@ -92,6 +92,41 @@ const campaignThumbnail = (campaign: { title?: string | null; category?: string 
 };
 const AMOUNT_STORE_TITLE = "campaign amount overrides meeting";
 const HIDDEN_TEMPLATES = "__hidden_templates";
+const HIDDEN_CAMPAIGNS = "__hidden_campaigns";
+const HIDDEN_DONORS = "__hidden_donors";
+const PENDING_DONORS = "__pending_donors";
+const APPROVED_DONATIONS = "__approved_donations";
+const REMOVED_DONATIONS = "__removed_donations";
+const HIDDEN_CAMPAIGNS_KEY = "swr-hidden-campaigns";
+
+const readHiddenCampaignIds = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HIDDEN_CAMPAIGNS_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+const rememberHiddenCampaign = (id: string) => {
+  const next = [...new Set([...readHiddenCampaignIds(), id])];
+  localStorage.setItem(HIDDEN_CAMPAIGNS_KEY, JSON.stringify(next));
+  return next;
+};
+
+const readStoredNames = (raw: unknown) => {
+  if (Array.isArray(raw)) return raw.map(String);
+  const text = String(raw || "").trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed.map(String);
+    if (typeof parsed === "string" && parsed.trim()) return [parsed.trim()];
+  } catch {
+    /* plain text list */
+  }
+  return text.split(",").map((item) => item.trim()).filter(Boolean);
+};
 const GIFT_STORE_TITLE = "campaign contribution notes";
 const LOCAL_CHRISTMAS = "local-christmas";
 
@@ -237,6 +272,10 @@ const ContributorsView = () => {
       } catch {
         overrides = {};
       }
+      const hiddenIds = new Set([
+        ...String(overrides[HIDDEN_CAMPAIGNS]?.description || "").split(",").map((item) => item.trim()).filter(Boolean),
+        ...readHiddenCampaignIds(),
+      ]);
       return (data ?? []).map((campaign) => {
         const saved = overrides[campaign.id];
         if (!saved) return campaign;
@@ -251,7 +290,7 @@ const ContributorsView = () => {
         };
       }).concat(
         Object.entries(overrides)
-          .filter(([id, saved]) => id !== HIDDEN_TEMPLATES && saved.title && !(data ?? []).some((campaign) => campaign.id === id))
+          .filter(([id, saved]) => id !== HIDDEN_TEMPLATES && id !== HIDDEN_CAMPAIGNS && id !== HIDDEN_DONORS && id !== PENDING_DONORS && id !== APPROVED_DONATIONS && id !== REMOVED_DONATIONS && saved.title && !(data ?? []).some((campaign) => campaign.id === id))
           .map(([id, saved]) => ({
             id,
             creator_id: null,
@@ -264,7 +303,7 @@ const ContributorsView = () => {
             status: "active",
             created_at: saved.created_at || "2099-01-01T00:00:00.000Z",
           })),
-      ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      ).filter((campaign) => !hiddenIds.has(campaign.id)).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     },
   });
 
@@ -273,6 +312,13 @@ const ContributorsView = () => {
     queryFn: async () => {
       const store = await readAmountOverrides();
       return String(store.map[HIDDEN_TEMPLATES]?.description || "").split(",").map((item) => item.trim()).filter(Boolean);
+    },
+  });
+  const { data: savedHiddenDonors = [] } = useQuery({
+    queryKey: ["hidden-donors"],
+    queryFn: async () => {
+      const store = await readAmountOverrides();
+      return readStoredNames(store.map[HIDDEN_DONORS]?.description);
     },
   });
 
@@ -318,21 +364,24 @@ const ContributorsView = () => {
     return [...staffTable, ...added.filter((person) => !seen.has(person.id))];
   }, [staffTable, added]);
   const allPicked = members.length > 0 && picked.length === members.length;
+  const hiddenDonorNames = new Set([...dummyHidden, ...savedHiddenDonors].map((name) => name.toLowerCase()));
 
   const leaderboard = useMemo(() => {
     const totals = new Map<string, { name: string; total: number; count: number }>();
+    const removed = new Set(removedDonationIds);
     const add = (raw: string, amount: number, count = 1) => {
       const name = donorName(raw, staffTable);
       const key = name.toLowerCase();
+      if (hiddenDonorNames.has(key) || hiddenDonorNames.has(String(raw || "").trim().toLowerCase())) return;
       const current = totals.get(key) || { name, total: 0, count: 0 };
       current.total += Number(amount) || 0;
       current.count += count;
       totals.set(key, current);
     };
-    DUMMY_DONORS.filter((donor) => !dummyHidden.includes(donor.name)).forEach((donor) => add(donor.name, dummyAmounts[donor.name] ?? donor.total, donor.count));
-    contributions.forEach((row) => add(row.contributor_name || "Unknown", Number(row.amount) || 0));
+    DUMMY_DONORS.filter((donor) => !hiddenDonorNames.has(donor.name.toLowerCase())).forEach((donor) => add(donor.name, dummyAmounts[donor.name] ?? donor.total, donor.count));
+    contributions.filter((row) => !removed.has(row.id)).forEach((row) => add(row.contributor_name || "Unknown", Number(row.amount) || 0));
     return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-  }, [contributions, staffTable, dummyHidden, dummyAmounts]);
+  }, [contributions, staffTable, hiddenDonorNames, dummyAmounts, removedDonationIds]);
   const recordCategories = useMemo(() => {
     const extras = campaigns.map((campaign) => campaign.category).filter((category) => category && !CATEGORIES.includes(category));
     return [...CATEGORIES, ...new Set(extras)];
@@ -665,15 +714,21 @@ const ContributorsView = () => {
 
   const deleteCampaign = useMutation({
     mutationFn: async (id: string) => {
-      const store = await readAmountOverrides();
-      if (store.map[id]) {
-        delete store.map[id];
+      rememberHiddenCampaign(id);
+      queryClient.setQueryData(["campaigns"], (current: any[] | undefined) => (current || []).filter((campaign) => campaign.id !== id));
+      await supabase.from("campaigns").delete().eq("id", id);
+      try {
+        const store = await readAmountOverrides();
+        if (store.map[id]) delete store.map[id];
+        const current = String(store.map[HIDDEN_CAMPAIGNS]?.description || "").split(",").map((item) => item.trim()).filter(Boolean);
+        store.map[HIDDEN_CAMPAIGNS] = { raised: 0, goal: 0, description: [...new Set([...current, id])].join(",") };
         await writeAmountOverrides(store.id, store.map);
+      } catch {
+        /* The card stays hidden on this browser even when the database refuses the delete. */
       }
-      const { error } = await supabase.from("campaigns").delete().eq("id", id);
-      if (error && !/row-level security/i.test(error.message)) throw error;
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["campaigns"] }); toast.success("Campaign removed"); },
+    onError: (error: Error) => toast.error(error.message || "Could not remove the campaign"),
   });
 
   const hideTemplate = useMutation({
@@ -824,23 +879,26 @@ const ContributorsView = () => {
     }
   };
 
-  const approveDonation = (id: string) => {
-    setApprovedIds((current) => {
-      if (current.includes(id)) return current;
-      const next = [...current, id];
-      localStorage.setItem("swr-approved-donations", JSON.stringify(next));
-      return next;
-    });
+  const saveDonorList = async (key: string, names: string[]) => {
+    const store = await readAmountOverrides();
+    store.map[key] = { raised: 0, goal: 0, description: JSON.stringify(names) };
+    await writeAmountOverrides(store.id, store.map);
+    queryClient.invalidateQueries({ queryKey: ["dashboard-contributors"] });
+  };
+  const approveDonation = async (id: string) => {
+    const next = approvedIds.includes(id) ? approvedIds : [...approvedIds, id];
+    localStorage.setItem("swr-approved-donations", JSON.stringify(next));
+    setApprovedIds(next);
     setDonorList("approved");
+    try { await saveDonorList(APPROVED_DONATIONS, next); } catch { /* this browser already treats the gift as approved */ }
     toast.success("Approved");
   };
-  const approveDummy = (name: string) => {
-    setDummyPending((current) => {
-      const next = current.filter((item) => item !== name);
-      localStorage.setItem("swr-pending-donors", JSON.stringify(next));
-      return next;
-    });
+  const approveDummy = async (name: string) => {
+    const next = dummyPending.filter((item) => item !== name);
+    localStorage.setItem("swr-pending-donors", JSON.stringify(next));
+    setDummyPending(next);
     setDonorList("approved");
+    try { await saveDonorList(PENDING_DONORS, next); } catch { /* this browser already moved the donor to approved */ }
     toast.success("Approved");
   };
   const recentContributions = contributions.filter((row) => !removedDonationIds.includes(row.id));
@@ -857,13 +915,12 @@ const ContributorsView = () => {
       return next;
     });
   };
-  const moveDonationToPending = (id: string) => {
-    setApprovedIds((current) => {
-      const next = current.filter((item) => item !== id);
-      localStorage.setItem("swr-approved-donations", JSON.stringify(next));
-      return next;
-    });
+  const moveDonationToPending = async (id: string) => {
+    const next = approvedIds.filter((item) => item !== id);
+    localStorage.setItem("swr-approved-donations", JSON.stringify(next));
+    setApprovedIds(next);
     setDonorList("pending");
+    try { await saveDonorList(APPROVED_DONATIONS, next); } catch { /* this browser already treats the gift as pending */ }
     toast.success("Moved to pending");
   };
   const deleteDonation = async (id: string) => {
@@ -875,22 +932,27 @@ const ContributorsView = () => {
       }
       await supabase.from("contributions").delete().eq("id", id);
       rememberRemoved(id);
+      const amounts = await readAmountOverrides();
+      const removed = readStoredNames(amounts.map[REMOVED_DONATIONS]?.description);
+      if (!removed.includes(id)) removed.push(id);
+      amounts.map[REMOVED_DONATIONS] = { raised: 0, goal: 0, description: JSON.stringify(removed) };
+      await writeAmountOverrides(amounts.id, amounts.map);
       queryClient.invalidateQueries({ queryKey: ["contributions"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-contributors"] });
       toast.success("Donor removed");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not delete the donor");
     }
   };
-  const moveDummyToPending = (name: string) => {
-    setDummyPending((current) => {
-      const next = current.includes(name) ? current : [...current, name];
-      localStorage.setItem("swr-pending-donors", JSON.stringify(next));
-      return next;
-    });
+  const moveDummyToPending = async (name: string) => {
+    const next = dummyPending.includes(name) ? dummyPending : [...dummyPending, name];
+    localStorage.setItem("swr-pending-donors", JSON.stringify(next));
+    setDummyPending(next);
     setDonorList("pending");
+    try { await saveDonorList(PENDING_DONORS, next); } catch { /* this browser already hides the donor on the home page */ }
     toast.success("Moved to pending");
   };
-  const deleteDummyDonor = (name: string) => {
+  const deleteDummyDonor = async (name: string) => {
     if (!window.confirm("Delete this donor?")) return;
     setDummyHidden((current) => {
       const next = current.includes(name) ? current : [...current, name];
@@ -902,7 +964,20 @@ const ContributorsView = () => {
       localStorage.setItem("swr-pending-donors", JSON.stringify(next));
       return next;
     });
-    toast.success("Donor removed");
+    try {
+      const store = await readAmountOverrides();
+      const names = readStoredNames(store.map[HIDDEN_DONORS]?.description);
+      if (!names.some((item) => item.toLowerCase() === name.toLowerCase())) names.push(name);
+      const pending = readStoredNames(store.map[PENDING_DONORS]?.description).filter((item) => item.toLowerCase() !== name.toLowerCase());
+      store.map[HIDDEN_DONORS] = { raised: 0, goal: 0, description: JSON.stringify(names) };
+      store.map[PENDING_DONORS] = { raised: 0, goal: 0, description: JSON.stringify(pending) };
+      await writeAmountOverrides(store.id, store.map);
+      queryClient.invalidateQueries({ queryKey: ["dashboard-contributors"] });
+      queryClient.invalidateQueries({ queryKey: ["hidden-donors"] });
+      toast.success("Donor removed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not remove the donor from the dashboard");
+    }
   };
   const saveDonorAmount = async () => {
     if (!amountEdit) return;
@@ -954,7 +1029,7 @@ const ContributorsView = () => {
     return name.startsWith("asif") && isTodayDonation(row.created_at);
   });
   const approvedDonations = recentContributions.filter((row) => approvedIds.includes(row.id));
-  const visibleDummyDonors = DUMMY_DONORS.filter((donor) => !dummyHidden.includes(donor.name)).map((donor) => ({ ...donor, total: dummyAmounts[donor.name] ?? donor.total }));
+  const visibleDummyDonors = DUMMY_DONORS.filter((donor) => !hiddenDonorNames.has(donor.name.toLowerCase())).map((donor) => ({ ...donor, total: dummyAmounts[donor.name] ?? donor.total }));
   const pendingDummyDonors = visibleDummyDonors.filter((donor) => dummyPending.includes(donor.name));
   const approvedDummyDonors = visibleDummyDonors.filter((donor) => !dummyPending.includes(donor.name));
   const medalColor = (i: number) =>

@@ -8,9 +8,32 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { useAuth } from "@/hooks/useAuth";
 import { restrictedKeywords, themeForEvent, eventPhoto, eventPhotoPosition } from "./CalendarView";
 import CalendarEventModal from "./CalendarEventModal";
-import { applyEventSchedule } from "./calendarUtils";
+import { applyEventSchedule, calendarDateForEvent } from "./calendarUtils";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { loadUpcomingReminders } from "@/lib/reminders";
+
+const readLocalList = (key: string) => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+const readNameList = (raw: unknown) => {
+  if (Array.isArray(raw)) return raw.map(String);
+  const text = String(raw || "").trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed.map(String);
+    if (typeof parsed === "string" && parsed.trim()) return [parsed.trim()];
+  } catch {
+    /* plain text list */
+  }
+  return text.split(",").map((item) => item.trim()).filter(Boolean);
+};
 
 const DashboardView = ({ onContribute }: { onContribute?: () => void }) => {
   const { user } = useAuth();
@@ -68,39 +91,94 @@ const DashboardView = ({ onContribute }: { onContribute?: () => void }) => {
     },
   });
 
-  const { data: contributionRows = [] } = useQuery({
+  const { data: donorBoard = { rows: [] as { id?: string; contributor_name: string; amount: number; created_at?: string }[], hidden: [] as string[], pending: [] as string[], approved: [] as string[] } } = useQuery({
     queryKey: ["dashboard-contributors"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("contributions").select("contributor_name, amount");
+      const { data, error } = await supabase.from("contributions").select("id, contributor_name, amount, created_at");
       if (error) throw error;
       const { data: store } = await supabase.from("events").select("description").eq("title", "campaign contribution notes").limit(1);
-      let gifts: { contributor_name?: string; amount?: number }[] = [];
+      const { data: hiddenStore } = await supabase.from("events").select("description").eq("title", "campaign amount overrides meeting").limit(1);
+      let gifts: { id?: string; contributor_name?: string; amount?: number; created_at?: string }[] = [];
+      let savedHidden: string[] = [];
+      let savedRemoved: string[] = [];
+      let savedPending: string[] = [];
+      let savedApproved: string[] = [];
       try {
         const parsed = store?.[0]?.description ? JSON.parse(store[0].description) : [];
         gifts = Array.isArray(parsed) ? parsed : [];
       } catch {
         gifts = [];
       }
-      return [
-        ...gifts.map((gift) => ({ contributor_name: gift.contributor_name || "Unknown", amount: Number(gift.amount) || 0 })),
-        ...(data ?? []).map((row) => ({ contributor_name: row.contributor_name || "Unknown", amount: Number(row.amount) || 0 })),
-      ];
+      try {
+        const map = hiddenStore?.[0]?.description ? JSON.parse(hiddenStore[0].description) : {};
+        savedHidden = readNameList(map?.__hidden_donors?.description);
+        savedRemoved = readNameList(map?.__removed_donations?.description);
+        savedPending = readNameList(map?.__pending_donors?.description);
+        savedApproved = readNameList(map?.__approved_donations?.description);
+      } catch {
+        savedHidden = [];
+        savedRemoved = [];
+        savedPending = [];
+        savedApproved = [];
+      }
+      const removed = new Set([...savedRemoved, ...readLocalList("swr-removed-donations")]);
+      const hidden = [...savedHidden, ...readLocalList("swr-hidden-donors")].map((name) => name.toLowerCase());
+      const pending = [...savedPending, ...readLocalList("swr-pending-donors")].map((name) => name.toLowerCase());
+      const approved = [...savedApproved, ...readLocalList("swr-approved-donations")];
+      const rows = [
+        ...gifts.map((gift) => ({ id: gift.id || "", contributor_name: gift.contributor_name || "Unknown", amount: Number(gift.amount) || 0, created_at: gift.created_at })),
+        ...(data ?? []).map((row) => ({ id: row.id, contributor_name: row.contributor_name || "Unknown", amount: Number(row.amount) || 0, created_at: row.created_at })),
+      ].filter((row) => !row.id || !removed.has(row.id));
+      return { rows, hidden, pending, approved };
     },
   });
 
   const topContributors = useMemo(() => {
     const totals = new Map<string, { name: string; total: number }>();
+    const hidden = new Set([
+      ...donorBoard.hidden,
+      ...readLocalList("swr-hidden-donors").map((name) => name.toLowerCase()),
+    ]);
+    const pending = new Set([
+      ...donorBoard.pending,
+      ...readLocalList("swr-pending-donors").map((name) => name.toLowerCase()),
+    ]);
+    const approved = new Set([...donorBoard.approved, ...readLocalList("swr-approved-donations")]);
+    const removed = new Set(readLocalList("swr-removed-donations"));
+    const today = new Date();
+    const isToday = (value?: string) => {
+      if (!value) return false;
+      const date = new Date(value);
+      return date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
+    };
+    const blocked = (raw: string) => {
+      const shown = displayDonor(raw, staff).toLowerCase();
+      const key = String(raw || "").trim().toLowerCase();
+      return hidden.has(shown) || hidden.has(key) || pending.has(shown) || pending.has(key);
+    };
+    let amounts: Record<string, number> = {};
+    try { amounts = JSON.parse(localStorage.getItem("swr-donor-amounts") || "{}"); } catch { amounts = {}; }
     const add = (raw: string, amount: number) => {
+      if (blocked(raw)) return;
       const name = displayDonor(raw, staff);
       const key = name.toLowerCase();
       const current = totals.get(key) || { name, total: 0 };
       current.total += amount;
       totals.set(key, current);
     };
-    DUMMY_DONORS.forEach((donor) => add(donor.name, donor.total));
-    contributionRows.forEach((row) => add(row.contributor_name, row.amount));
+    DUMMY_DONORS.filter((donor) => !hidden.has(donor.name.toLowerCase()) && !pending.has(donor.name.toLowerCase())).forEach((donor) => add(donor.name, amounts[donor.name] ?? donor.total));
+    donorBoard.rows.filter((row) => {
+      if (row.id && removed.has(row.id)) return false;
+      if (blocked(row.contributor_name)) return false;
+      const shown = displayDonor(row.contributor_name, staff).toLowerCase();
+      const waiting = !row.id || !approved.has(row.id);
+      if (waiting && shown.includes("hussain")) return false;
+      if (waiting && shown.startsWith("asif") && isToday(row.created_at)) return false;
+      return true;
+    }).forEach((row) => add(row.contributor_name, row.amount));
+    [...pending].forEach((name) => totals.delete(name));
     return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, 4);
-  }, [contributionRows, staff]);
+  }, [donorBoard, staff]);
 
   const upcomingEvents = events.filter(e => e.event_date && isFuture(new Date(e.event_date)));
 
@@ -245,7 +323,7 @@ const EventSlideCard = ({ stats, upcomingEvents, topContributors, onContribute }
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
       {stats.map((stat) => (
-        <div key={stat.label} className={`${stat.card} rounded-xl p-4 shadow-sm relative overflow-hidden h-full flex flex-col ${stat.slideshow ? "min-h-[168px]" : ""}`}>
+        <div key={stat.label} className={`${stat.card} rounded-xl p-4 shadow-sm relative h-full flex flex-col ${stat.isContributors ? "" : "overflow-hidden"} ${stat.slideshow ? "min-h-[168px] desktop-pulse-sky" : ""}`}>
           {stat.label === "Total Events" && (
             <div className="absolute inset-0 pointer-events-none" style={{ backgroundImage: "url('https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTvo1tZu2DVWXDDXyt4qGzDd8QnBFpmqbXN1-8Y-Z8ojOCDMIkZ6hnDCXk&s=10')", backgroundSize: "cover", backgroundPosition: "center" }} />
           )}
@@ -302,7 +380,7 @@ const EventSlideCard = ({ stats, upcomingEvents, topContributors, onContribute }
                 <button
                   type="button"
                   onClick={onContribute}
-                  className="mt-2 w-full rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-600"
+                  className="desktop-pulse-rose mt-2 w-full rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-600"
                 >
                   I want to contribute
                 </button>
@@ -342,6 +420,41 @@ const eventsInMonth = (events: any[], month: string) =>
     return label.includes(month.toLowerCase());
   });
 
+const pastelGradient = (gradient: string) => {
+  const swatch: Record<string, string> = {
+    "from-orange-400 to-orange-600": "from-orange-100 to-orange-200",
+    "from-emerald-400 to-emerald-600": "from-emerald-100 to-emerald-200",
+    "from-sky-400 to-sky-600": "from-sky-100 to-sky-200",
+    "from-cyan-400 to-cyan-600": "from-cyan-100 to-cyan-200",
+    "from-indigo-400 to-indigo-600": "from-indigo-100 to-indigo-200",
+    "from-yellow-300 to-orange-500": "from-amber-50 to-orange-100",
+    "from-rose-400 to-rose-600": "from-rose-100 to-rose-200",
+    "from-violet-400 to-violet-600": "from-violet-100 to-violet-200",
+    "from-teal-400 to-teal-600": "from-teal-100 to-teal-200",
+    "from-blue-400 to-blue-600": "from-blue-100 to-blue-200",
+    "from-amber-400 to-yellow-500": "from-amber-100 to-yellow-100",
+    "from-emerald-600 to-sky-800": "from-emerald-100 to-sky-100",
+    "from-gray-400 to-gray-600": "from-slate-100 to-slate-200",
+  };
+  return swatch[gradient] || "from-slate-100 to-slate-200";
+};
+
+const todayKey = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+
+const eventIsUpcoming = (event: { title?: string | null; event_date?: string | null; month?: string | null; event_number?: number | null }, month: string) => {
+  const scheduled = calendarDateForEvent(event);
+  const raw = String(event.event_date || "").slice(0, 10);
+  const date = scheduled || (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "");
+  if (date) return date >= todayKey();
+  const monthIndex = months.indexOf(month);
+  const now = new Date();
+  if (now.getFullYear() !== 2026) return now.getFullYear() < 2026;
+  return monthIndex >= now.getMonth();
+};
+
 const YearlyCalendar = ({ events }: { events: any[] }) => {
   const [selected, setSelected] = useState<any>(null);
   const filled = months
@@ -353,26 +466,29 @@ const YearlyCalendar = ({ events }: { events: any[] }) => {
       <h3 className="font-semibold text-slate-950 mb-3">2026 Yearly Calendar</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {filled.map(({ month, events: monthEvents }) => (
-          <div key={month} className="rounded-2xl overflow-hidden shadow-md flex flex-col h-full">
+          <div key={month} className="rounded-2xl flex flex-col h-full">
             {monthEvents.map((event: any, index: number) => {
               const theme = themeForEvent(event);
               const Icon = theme.icon;
+              const upcoming = eventIsUpcoming(event, month);
+              const first = index === 0;
+              const last = index === monthEvents.length - 1;
               return (
                 <button
                   type="button"
                   key={event.id}
                   onClick={() => setSelected(event)}
-                  className={`relative flex-1 min-h-[76px] bg-gradient-to-br ${theme.gradient} px-3 flex items-center gap-2.5 text-left cursor-pointer transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
+                  className={`relative flex-1 min-h-[76px] bg-gradient-to-br px-3 flex items-center gap-2.5 text-left cursor-pointer transition hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${first ? "rounded-t-2xl" : ""} ${last ? "rounded-b-2xl" : ""} ${upcoming ? `${theme.gradient} text-white calendar-upcoming-pulse focus-visible:outline-white` : `${pastelGradient(theme.gradient)} text-slate-700 shadow-sm focus-visible:outline-slate-400`}`}
                 >
-                  {index === 0 && (
-                    <span className="absolute top-2 right-2 text-[10px] font-bold uppercase tracking-wider text-white bg-black/15 px-2 py-0.5 rounded-full">
+                  {first && (
+                    <span className={`absolute top-2 right-2 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${upcoming ? "text-white bg-black/15" : "text-slate-600 bg-white/80"}`}>
                       {month.slice(0, 3)}
                     </span>
                   )}
-                  <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-white/25 shrink-0">
-                    <Icon className="h-4 w-4 text-white" strokeWidth={2.2} />
+                  <div className={`flex items-center justify-center w-8 h-8 rounded-lg shrink-0 ${upcoming ? "bg-white/25" : "bg-white/80"}`}>
+                    <Icon className={`h-4 w-4 ${upcoming ? "text-white" : "text-slate-600"}`} strokeWidth={2.2} />
                   </div>
-                  <span className="text-sm font-bold text-white leading-tight pr-8">{event.title}</span>
+                  <span className={`text-sm font-bold leading-tight pr-8 ${upcoming ? "text-white" : "text-slate-700"}`}>{event.title}</span>
                 </button>
               );
             })}
