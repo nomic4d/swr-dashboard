@@ -54,7 +54,6 @@ const NotificationBell = () => {
         id: reminder.id,
         description: reminder.message,
         duration: 10000,
-        position: "bottom-center",
       });
       setToasted((prev) => new Set(prev).add(reminder.id));
     });

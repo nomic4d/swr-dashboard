@@ -49,6 +49,24 @@ const scheduleKey = (title: string) => {
   return null;
 };
 
+const CALENDAR_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** Date shown for this event on the 2026 SWR calendar, or null when it is not a calendar event. */
+export const calendarDateForEvent = (event: { title?: string | null; event_date?: string | null; month?: string | null; event_number?: number | null }) => {
+  const month = (event.month || "").trim().toLowerCase();
+  if (!month || month === "internal" || !CALENDAR_MONTHS.some((name) => month.includes(name))) return null;
+  const key = scheduleKey(event.title || "");
+  if (key === "retreat-june" || key === "retreat-july") {
+    const july = month.includes("july") || String(event.event_date || "").slice(0, 10).startsWith("2026-07") || event.event_number === 5;
+    return CANONICAL_EVENTS.find((slot) => slot.key === (july ? "retreat-july" : "retreat-june"))?.event_date ?? null;
+  }
+  if (key) return CANONICAL_EVENTS.find((slot) => slot.key === key)?.event_date ?? null;
+  const date = String(event.event_date || "").slice(0, 10);
+  if (!/^2026-\d{2}-\d{2}$/.test(date)) return null;
+  const dateMonth = CALENDAR_MONTHS[Number(date.slice(5, 7)) - 1];
+  return dateMonth && month.includes(dateMonth) ? date : null;
+};
+
 export const applyEventSchedule = <T extends CalendarEventItem>(events: T[]): T[] => {
   const retreats = events.filter((event) => scheduleKey(event.title || "") === "retreat-june").length;
   const present = new Set(events.map((event) => scheduleKey(event.title || "")).filter(Boolean));

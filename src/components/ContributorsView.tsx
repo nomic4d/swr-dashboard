@@ -17,6 +17,7 @@ import { Link } from "react-router-dom";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
 import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+import { jsPDF } from "jspdf";
 
 type Member = { id: string; name: string; email?: string | null };
 
@@ -190,6 +191,7 @@ const ContributorsView = () => {
   const [recordMonth, setRecordMonth] = useState(11);
   const [recordSort, setRecordSort] = useState<(typeof RECORD_SORTS)[number]["id"]>("newest");
   const [recordSearch, setRecordSearch] = useState("");
+  const [recordUser, setRecordUser] = useState("all");
   const [donorList, setDonorList] = useState<"pending" | "approved">("pending");
   const [approvedIds, setApprovedIds] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("swr-approved-donations") || "[]"); } catch { return []; }
@@ -330,6 +332,7 @@ const ContributorsView = () => {
       if (date.getFullYear() !== RECORD_YEAR || date.getMonth() !== recordMonth) return;
       const campaign = campaignMeta(row);
       if (campaign.category !== recordCategory) return;
+      if (recordUser !== "all" && donorName(row.contributor_name, staffTable).toLowerCase() !== recordUser.toLowerCase()) return;
       const current = groups.get(campaign.id) || { campaign, gifts: [] as typeof contributions };
       current.gifts.push(row);
       groups.set(campaign.id, current);
@@ -350,7 +353,7 @@ const ContributorsView = () => {
       const latest = gifts.reduce((newest, row) => Math.max(newest, new Date(row.created_at).getTime()), 0);
       return { campaign, participants, total, latest };
     }).filter((item) => item.participants.length > 0);
-  }, [campaigns, contributions, recordCategory, recordMonth]);
+  }, [campaigns, contributions, recordCategory, recordMonth, recordUser, staffTable]);
   const shownCampaigns = useMemo(() => {
     const query = recordSearch.trim().toLowerCase();
     const rows = monthCampaigns.flatMap((item) => {
@@ -386,11 +389,39 @@ const ContributorsView = () => {
     const months = new Set<number>();
     contributions.forEach((row) => {
       if (campaignMeta(row).category !== recordCategory) return;
+      if (recordUser !== "all" && donorName(row.contributor_name, staffTable).toLowerCase() !== recordUser.toLowerCase()) return;
       const date = new Date(row.created_at);
       if (date.getFullYear() === RECORD_YEAR) months.add(date.getMonth());
     });
     return months;
-  }, [campaigns, contributions, recordCategory]);
+  }, [campaigns, contributions, recordCategory, recordUser, staffTable]);
+  const recordUsers = useMemo(() => {
+    const names = new Map<string, string>();
+    const add = (raw: string) => {
+      const name = donorName(raw, staffTable);
+      names.set(name.toLowerCase(), name);
+    };
+    leaderboard.forEach((donor) => add(donor.name));
+    contributions.forEach((row) => add(row.contributor_name || "Unknown"));
+    return [...names.values()].sort((a, b) => a.localeCompare(b));
+  }, [leaderboard, contributions, staffTable]);
+  const userPlaces = useMemo(() => {
+    if (recordUser === "all") return [] as { category: string; title: string; total: number }[];
+    const places = new Map<string, { category: string; title: string; total: number }>();
+    contributions.forEach((row) => {
+      if (donorName(row.contributor_name, staffTable).toLowerCase() !== recordUser.toLowerCase()) return;
+      const meta = campaignMeta(row);
+      const key = `${meta.category}|${meta.title}`;
+      const current = places.get(key) || { category: meta.category, title: meta.title, total: 0 };
+      current.total += Number(row.amount) || 0;
+      places.set(key, current);
+    });
+    if (places.size === 0) {
+      const dummy = DUMMY_DONORS.find((donor) => donorName(donor.name, staffTable).toLowerCase() === recordUser.toLowerCase());
+      if (dummy) places.set(`Donation|${dummy.campaign}`, { category: "Donation", title: dummy.campaign, total: dummy.total });
+    }
+    return [...places.values()].sort((a, b) => b.total - a.total || a.category.localeCompare(b.category));
+  }, [campaigns, contributions, recordUser, staffTable]);
   const fundingNotes = useMemo(() => {
     const totals = new Map<string, { month: number; category: string; total: number }>();
     contributions.forEach((row) => {
@@ -404,6 +435,50 @@ const ContributorsView = () => {
     });
     return [...totals.values()].sort((a, b) => a.month - b.month || a.category.localeCompare(b.category));
   }, [campaigns, contributions]);
+
+  const downloadRecordsPdf = () => {
+    const doc = new jsPDF();
+    let y = 18;
+    const write = (text: string, size = 11, style: "normal" | "bold" = "normal") => {
+      doc.setFont("helvetica", style);
+      doc.setFontSize(size);
+      const lines = doc.splitTextToSize(text, 180);
+      lines.forEach((line: string) => {
+        if (y > 280) {
+          doc.addPage();
+          y = 18;
+        }
+        doc.text(line, 14, y);
+        y += size > 13 ? 8 : 6;
+      });
+    };
+    write("SWR Donor Records 2026", 16, "bold");
+    write("Full contribution detail for managers", 10);
+    y += 2;
+    write("Summary", 13, "bold");
+    if (fundingNotes.length === 0) write("No contributions recorded for 2026.");
+    fundingNotes.forEach((note) => write(`In ${RECORD_MONTHS[note.month]} ${RECORD_YEAR}, the ${note.category} category received PKR ${note.total.toLocaleString()}.`));
+    y += 2;
+    write("Top donors", 13, "bold");
+    leaderboard.forEach((donor, index) => write(`${index + 1}. ${donor.name} — PKR ${donor.total.toLocaleString()} (${donor.count} contribution${donor.count > 1 ? "s" : ""})`));
+    y += 2;
+    write("Where each donor contributed", 13, "bold");
+    const byDonor = new Map<string, { category: string; title: string; amount: number; date: string }[]>();
+    contributions.forEach((row) => {
+      const name = donorName(row.contributor_name, staffTable);
+      const meta = campaignMeta(row);
+      const list = byDonor.get(name) || [];
+      list.push({ category: meta.category, title: meta.title, amount: Number(row.amount) || 0, date: new Date(row.created_at).toLocaleDateString() });
+      byDonor.set(name, list);
+    });
+    if (byDonor.size === 0) write("No individual contributions on record.");
+    [...byDonor.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([name, rows]) => {
+      y += 1;
+      write(name, 12, "bold");
+      rows.forEach((row) => write(`${row.date} · ${row.category} · ${row.title} · PKR ${row.amount.toLocaleString()}`));
+    });
+    doc.save("SWR-donor-records-2026.pdf");
+  };
 
   const closeCampaign = (next: boolean) => {
     setOpen(next);
@@ -1065,6 +1140,13 @@ const ContributorsView = () => {
                     ))}
                   </div>
                   <Input className="h-8 w-36 shrink-0 bg-white" value={recordSearch} onChange={(event) => setRecordSearch(event.target.value)} placeholder="Search name" />
+                  <Select value={recordUser} onValueChange={setRecordUser}>
+                    <SelectTrigger className="h-8 w-40 shrink-0 bg-white"><SelectValue placeholder="All users" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All users</SelectItem>
+                      {recordUsers.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                   <Select value={recordSort} onValueChange={(value) => setRecordSort(value as (typeof RECORD_SORTS)[number]["id"])}>
                     <SelectTrigger className="h-8 w-40 shrink-0 bg-white"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1072,7 +1154,23 @@ const ContributorsView = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <p className="mt-3 text-xl font-bold text-blue-600">{recordCategory} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
+                <p className="mt-3 text-xl font-bold text-blue-600">{recordUser === "all" ? recordCategory : recordUser} · {RECORD_MONTHS[recordMonth]} {RECORD_YEAR}</p>
+                {recordUser !== "all" && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {userPlaces.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">No category on record for this user.</p>
+                    ) : userPlaces.map((place) => (
+                      <button
+                        key={`${place.category}-${place.title}`}
+                        type="button"
+                        onClick={() => setRecordCategory(place.category)}
+                        className={`rounded-full border px-3 py-1 text-xs font-medium ${place.category === recordCategory ? "border-primary bg-primary text-primary-foreground" : "border-border bg-white text-foreground"}`}
+                      >
+                        {place.category} · {place.title} · PKR {place.total.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {shownCampaigns.length === 0 ? (
                   <div className="py-16 text-center text-sm text-muted-foreground">No contributions in this category for this month.</div>
                 ) : (
@@ -1105,7 +1203,8 @@ const ContributorsView = () => {
                 )}
               </div>
             </div>
-            <div className="mt-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950">
+            <div className="mt-3 flex items-start justify-between gap-3 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950">
+              <div>
               <p className="font-semibold">Note</p>
               {fundingNotes.length === 0 ? (
                 <p className="mt-1">No contributions in any category for {RECORD_YEAR} yet.</p>
@@ -1117,6 +1216,10 @@ const ContributorsView = () => {
                     </li>
                   ))}
                 </ul>
+              )}
+              </div>
+              {canEditAmounts && (
+                <Button type="button" size="sm" className="shrink-0" onClick={downloadRecordsPdf}>View all in detail</Button>
               )}
             </div>
           </TabsContent>

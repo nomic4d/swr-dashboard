@@ -197,6 +197,18 @@
   .news-ticker-track { animation: none; }
 }
 
+@media (min-width: 1024px) {
+  [data-sonner-toaster][data-x-position="right"] [data-close-button] {
+    left: auto;
+    right: 8px;
+    top: -14px;
+    transform: none;
+    background: #f97316;
+    border-color: #f97316;
+    color: #fff;
+  }
+}
+
 /* Plyr inside dialogs: raise z-index so controls aren't behind overlay */
 .plyr__controls {
   z-index: 60 !important;

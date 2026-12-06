@@ -12,7 +12,7 @@ import { applyEventSchedule } from "./calendarUtils";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { loadUpcomingReminders } from "@/lib/reminders";
 
-const DashboardView = () => {
+const DashboardView = ({ onContribute }: { onContribute?: () => void }) => {
   const { user } = useAuth();
   const { data: events = [] } = useQuery({
     queryKey: ["events"],
@@ -68,6 +68,40 @@ const DashboardView = () => {
     },
   });
 
+  const { data: contributionRows = [] } = useQuery({
+    queryKey: ["dashboard-contributors"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("contributions").select("contributor_name, amount");
+      if (error) throw error;
+      const { data: store } = await supabase.from("events").select("description").eq("title", "campaign contribution notes").limit(1);
+      let gifts: { contributor_name?: string; amount?: number }[] = [];
+      try {
+        const parsed = store?.[0]?.description ? JSON.parse(store[0].description) : [];
+        gifts = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        gifts = [];
+      }
+      return [
+        ...gifts.map((gift) => ({ contributor_name: gift.contributor_name || "Unknown", amount: Number(gift.amount) || 0 })),
+        ...(data ?? []).map((row) => ({ contributor_name: row.contributor_name || "Unknown", amount: Number(row.amount) || 0 })),
+      ];
+    },
+  });
+
+  const topContributors = useMemo(() => {
+    const totals = new Map<string, { name: string; total: number }>();
+    const add = (raw: string, amount: number) => {
+      const name = displayDonor(raw, staff);
+      const key = name.toLowerCase();
+      const current = totals.get(key) || { name, total: 0 };
+      current.total += amount;
+      totals.set(key, current);
+    };
+    DUMMY_DONORS.forEach((donor) => add(donor.name, donor.total));
+    contributionRows.forEach((row) => add(row.contributor_name, row.amount));
+    return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, 4);
+  }, [contributionRows, staff]);
+
   const upcomingEvents = events.filter(e => e.event_date && isFuture(new Date(e.event_date)));
 
   const pendingReminders = reminders.filter(r => r.status === "pending");
@@ -120,7 +154,7 @@ const DashboardView = () => {
       </div>
 
       {/* Stats Grid */}
-      <EventSlideCard stats={stats} upcomingEvents={upcomingEvents} />
+      <EventSlideCard stats={stats} upcomingEvents={upcomingEvents} topContributors={topContributors} onContribute={onContribute} />
 
       {/* Bento Grid — 4 columns: 2 + 1 + 1 */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
@@ -167,7 +201,22 @@ const DashboardView = () => {
   );
 };
 
-const EventSlideCard = ({ stats, upcomingEvents }: { stats: any[]; upcomingEvents: any[] }) => {
+const displayDonor = (value: string | null | undefined, people: { name?: string | null; email?: string | null }[]) => {
+  const raw = String(value || "").trim().replace(/\s+/g, " ");
+  if (!raw) return "Unknown";
+  const key = raw.toLowerCase();
+  const exact = people.find((person) => {
+    const name = String(person.name || "").trim().toLowerCase();
+    const local = String(person.email || "").split("@")[0].trim().toLowerCase();
+    return name === key || local === key;
+  });
+  const prefixHits = people.filter((person) => String(person.name || "").trim().toLowerCase().startsWith(`${key} `));
+  const chosen = String(exact?.name || (prefixHits.length === 1 ? prefixHits[0].name : raw)).trim();
+  const [first, ...rest] = chosen.split(/\s+/);
+  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
+};
+
+const EventSlideCard = ({ stats, upcomingEvents, topContributors, onContribute }: { stats: any[]; upcomingEvents: any[]; topContributors: { name: string; total: number }[]; onContribute?: () => void }) => {
   const withTheme = useMemo(() =>
     upcomingEvents.map((e: any) => ({
       ...e,
@@ -224,14 +273,14 @@ const EventSlideCard = ({ stats, upcomingEvents }: { stats: any[]; upcomingEvent
             </div>
             {stat.isContributors ? (
               <div className="flex flex-1 flex-col justify-between gap-2 mt-1">
-                {DUMMY_DONORS.map((donor, i) => {
+                {topContributors.map((donor, i) => {
                   const c = {
                     name: donor.name,
                     amount: donor.total,
                     color: ["bg-rose-500", "bg-blue-500", "bg-emerald-500", "bg-violet-500"][i] || "bg-slate-500",
                     avatar: donor.name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase(),
                   };
-                  const maxAmount = DUMMY_DONORS[0]?.total || 1;
+                  const maxAmount = topContributors[0]?.total || 1;
                   const pct = (c.amount / maxAmount) * 100;
                   return (
                     <div key={i} className="flex items-center gap-2.5">
@@ -250,6 +299,13 @@ const EventSlideCard = ({ stats, upcomingEvents }: { stats: any[]; upcomingEvent
                     </div>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={onContribute}
+                  className="mt-2 w-full rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-600"
+                >
+                  I want to contribute
+                </button>
               </div>
             ) : stat.slideshow && withTheme.length > 0 ? (
               <div className={`transition-opacity duration-300 ${slideFade ? "opacity-100" : "opacity-0"}`}>

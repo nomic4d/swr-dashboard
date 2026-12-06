@@ -168,7 +168,7 @@ const Index = () => {
           </div>
         </div>
         <div className="pb-4">
-        {activeTab === "dashboard" && <DashboardView />}
+        {activeTab === "dashboard" && <DashboardView onContribute={() => handleTabChange("contributors")} />}
         {activeTab === "calendar" && <CalendarView />}
         {activeTab === "reminders" && <ReminderSettingsView />}
         {activeTab === "staff" && canAccessManager(role) && <ErrorBoundary><StaffView /></ErrorBoundary>}
