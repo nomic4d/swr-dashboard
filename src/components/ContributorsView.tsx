@@ -290,7 +290,20 @@ const ContributorsView = () => {
   }, [staffTable, added]);
   const allPicked = members.length > 0 && picked.length === members.length;
 
-  const leaderboard = DUMMY_DONORS.map((d) => ({ name: d.name, total: d.total, count: d.count }));
+  const leaderboard = useMemo(() => {
+    const totals = new Map<string, { name: string; total: number; count: number }>();
+    const add = (raw: string, amount: number, count = 1) => {
+      const name = donorName(raw, staffTable);
+      const key = name.toLowerCase();
+      const current = totals.get(key) || { name, total: 0, count: 0 };
+      current.total += Number(amount) || 0;
+      current.count += count;
+      totals.set(key, current);
+    };
+    DUMMY_DONORS.forEach((donor) => add(donor.name, donor.total, donor.count));
+    contributions.forEach((row) => add(row.contributor_name || "Unknown", Number(row.amount) || 0));
+    return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  }, [contributions, staffTable]);
   const recordCategories = useMemo(() => {
     const extras = campaigns.map((campaign) => campaign.category).filter((category) => category && !CATEGORIES.includes(category));
     return [...CATEGORIES, ...new Set(extras)];
@@ -965,7 +978,7 @@ const ContributorsView = () => {
             )
           ) : (
             <div className="space-y-2">
-              {leaderboard.map((donor) => (
+              {DUMMY_DONORS.map((donor) => (
                 <div key={donor.name} className="glass-card rounded-lg p-3 flex items-center justify-between">
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-4 w-4" /></span>
