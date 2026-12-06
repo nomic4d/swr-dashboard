@@ -252,7 +252,7 @@ const ContributorsView = () => {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("contributions")
-        .select("*, campaigns(title)")
+        .select("*, campaigns(title, category)")
         .order("created_at", { ascending: false });
       if (error) throw error;
       let gifts: LocalGift[] = [];
@@ -308,31 +308,48 @@ const ContributorsView = () => {
     const extras = campaigns.map((campaign) => campaign.category).filter((category) => category && !CATEGORIES.includes(category));
     return [...CATEGORIES, ...new Set(extras)];
   }, [campaigns]);
+  const campaignMeta = (row: { campaign_id?: string; campaigns?: { title?: string; category?: string } | null }) => {
+    const embedded = row.campaigns;
+    const linked = campaigns.find((campaign) => campaign.id === row.campaign_id);
+    const titled = campaigns.find((campaign) => embedded?.title && campaign.title === embedded.title);
+    const title = linked?.title || embedded?.title || titled?.title || "Donation";
+    const stored = linked?.category || embedded?.category || titled?.category || "";
+    const category = stored && stored !== "Other" ? stored : /christmas|xmas|gift/i.test(title) ? "Donation" : stored || "Other";
+    return {
+      id: linked?.id || titled?.id || row.campaign_id || title,
+      title,
+      category,
+      description: linked?.description || titled?.description || "",
+      image_url: linked?.image_url || titled?.image_url || null,
+    };
+  };
   const monthCampaigns = useMemo(() => {
-    return campaigns
-      .filter((campaign) => campaign.category === recordCategory)
-      .map((campaign) => {
-        const gifts = contributions.filter((row) => {
-          if (row.campaign_id !== campaign.id) return false;
-          const date = new Date(row.created_at);
-          return date.getFullYear() === RECORD_YEAR && date.getMonth() === recordMonth;
-        });
-        const people = new Map<string, { name: string; total: number; count: number; latest: number }>();
-        gifts.forEach((row) => {
-          const name = row.contributor_name || "Unknown";
-          const at = new Date(row.created_at).getTime();
-          const current = people.get(name) || { name, total: 0, count: 0, latest: 0 };
-          current.total += Number(row.amount) || 0;
-          current.count += 1;
-          current.latest = Math.max(current.latest, at);
-          people.set(name, current);
-        });
-        const participants = [...people.values()];
-        const total = participants.reduce((sum, person) => sum + person.total, 0);
-        const latest = gifts.reduce((newest, row) => Math.max(newest, new Date(row.created_at).getTime()), 0);
-        return { campaign, participants, total, latest };
-      })
-      .filter((item) => item.participants.length > 0);
+    const groups = new Map<string, { campaign: { id: string; title: string; category: string; description: string; image_url: string | null }; gifts: typeof contributions }>();
+    contributions.forEach((row) => {
+      const date = new Date(row.created_at);
+      if (date.getFullYear() !== RECORD_YEAR || date.getMonth() !== recordMonth) return;
+      const campaign = campaignMeta(row);
+      if (campaign.category !== recordCategory) return;
+      const current = groups.get(campaign.id) || { campaign, gifts: [] as typeof contributions };
+      current.gifts.push(row);
+      groups.set(campaign.id, current);
+    });
+    return [...groups.values()].map(({ campaign, gifts }) => {
+      const people = new Map<string, { name: string; total: number; count: number; latest: number }>();
+      gifts.forEach((row) => {
+        const name = row.contributor_name || "Unknown";
+        const at = new Date(row.created_at).getTime();
+        const current = people.get(name) || { name, total: 0, count: 0, latest: 0 };
+        current.total += Number(row.amount) || 0;
+        current.count += 1;
+        current.latest = Math.max(current.latest, at);
+        people.set(name, current);
+      });
+      const participants = [...people.values()];
+      const total = participants.reduce((sum, person) => sum + person.total, 0);
+      const latest = gifts.reduce((newest, row) => Math.max(newest, new Date(row.created_at).getTime()), 0);
+      return { campaign, participants, total, latest };
+    }).filter((item) => item.participants.length > 0);
   }, [campaigns, contributions, recordCategory, recordMonth]);
   const shownCampaigns = useMemo(() => {
     const query = recordSearch.trim().toLowerCase();
@@ -366,10 +383,9 @@ const ContributorsView = () => {
     });
   }, [monthCampaigns, recordSearch, recordSort]);
   const fundedMonths = useMemo(() => {
-    const categoryIds = new Set(campaigns.filter((campaign) => campaign.category === recordCategory).map((campaign) => campaign.id));
     const months = new Set<number>();
     contributions.forEach((row) => {
-      if (!categoryIds.has(row.campaign_id)) return;
+      if (campaignMeta(row).category !== recordCategory) return;
       const date = new Date(row.created_at);
       if (date.getFullYear() === RECORD_YEAR) months.add(date.getMonth());
     });
@@ -380,8 +396,7 @@ const ContributorsView = () => {
     contributions.forEach((row) => {
       const date = new Date(row.created_at);
       if (date.getFullYear() !== RECORD_YEAR) return;
-      const campaign = campaigns.find((item) => item.id === row.campaign_id);
-      const category = campaign?.category || "Other";
+      const category = campaignMeta(row).category;
       const key = `${date.getMonth()}|${category}`;
       const current = totals.get(key) || { month: date.getMonth(), category, total: 0 };
       current.total += Number(row.amount) || 0;
