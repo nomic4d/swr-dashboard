@@ -25,7 +25,7 @@ function Get-AsifAccount($app) {
   return $null
 }
 
-function Send-AsifMail([string]$subject, [string]$body, [string[]]$to) {
+function Send-AsifMail([string]$subject, [string]$body, [string[]]$to, [string]$html) {
   if ($to.Count -lt 1 -or $to.Count -gt 30) { throw "Select at least one staff member" }
   $app = Get-Outlook
   $account = Get-AsifAccount $app
@@ -33,7 +33,12 @@ function Send-AsifMail([string]$subject, [string]$body, [string[]]$to) {
   $mail = $app.CreateItem(0)
   $mail.SendUsingAccount = $account
   $mail.Subject = $subject
-  $mail.Body = $body
+  if ($html -and $html.Trim()) {
+    $mail.BodyFormat = 2
+    $mail.HTMLBody = $html
+  } else {
+    $mail.Body = $body
+  }
   foreach ($addr in $to) {
     if ($addr -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw "Invalid email: $addr" }
     $recip = $mail.Recipients.Add($addr)
@@ -128,9 +133,11 @@ while ($true) {
       $payload = $req.Body | ConvertFrom-Json
       $subject = [string]$payload.subject
       $text = [string]$payload.body
+      $html = ""
+      if ($payload.PSObject.Properties.Name -contains "html") { $html = [string]$payload.html }
       $to = @($payload.to | ForEach-Object { [string]$_ })
-      if (-not $subject.Trim() -or -not $text.Trim()) { throw "Enter a subject and a message" }
-      $sentFrom = Send-AsifMail $subject.Trim() $text.Trim() $to
+      if (-not $subject.Trim() -or (-not $text.Trim() -and -not $html.Trim())) { throw "Enter a subject and a message" }
+      $sentFrom = Send-AsifMail $subject.Trim() $text.Trim() $to $html
       Write-Host "Sent: $sentFrom -> $($to -join ', ')"
       Write-Http $stream 200 ("{`"ok`":true,`"from`":`"$sentFrom`"}")
     } else {

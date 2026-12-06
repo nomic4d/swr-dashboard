@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, Check, type LucideIcon } from "lucide-react";
+import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, Check, Eye, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { assertUploadQuota, rememberUpload } from "@/lib/uploadQuota";
 import { useAuth } from "@/hooks/useAuth";
@@ -17,6 +17,7 @@ import { Link } from "react-router-dom";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
 import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+import { campaignNewsletter } from "@/lib/campaignEmail";
 import { uploadPublicFile } from "@/lib/blobUpload";
 import { jsPDF } from "jspdf";
 
@@ -184,6 +185,8 @@ const ContributorsView = () => {
   const emptyForm = { title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null, templateImage: "" };
   const [form, setForm] = useState(emptyForm);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [filePreview, setFilePreview] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [added, setAdded] = useState<Member[]>([]);
   const [newName, setNewName] = useState("");
@@ -495,8 +498,31 @@ const ContributorsView = () => {
     if (!next) {
       setMembersOpen(false);
       setPicked([]);
+      setPreviewOpen(false);
     }
   };
+
+  useEffect(() => {
+    if (!form.file) {
+      setFilePreview("");
+      return;
+    }
+    let active = true;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (active) setFilePreview(typeof reader.result === "string" ? reader.result : "");
+    };
+    reader.readAsDataURL(form.file);
+    return () => { active = false; };
+  }, [form.file]);
+
+  const previewHtml = useMemo(() => campaignNewsletter({
+    title: form.title || "Campaign title",
+    description: form.description || "Campaign description",
+    category: form.category,
+    goal: form.goal_amount,
+    imageUrl: filePreview || form.templateImage,
+  }).html, [form.title, form.description, form.category, form.goal_amount, form.templateImage, filePreview]);
 
   const openMembers = () => {
     if (!form.title.trim() || !form.description.trim()) {
@@ -550,7 +576,7 @@ const ContributorsView = () => {
       return;
     }
     const subject = form.title.trim();
-    const body = [form.description.trim(), `Category: ${form.category}`, form.goal_amount ? `Goal: PKR ${form.goal_amount}` : ""].filter(Boolean).join("\n\n");
+    const description = form.description.trim();
     setBusy(true);
     try {
       let imageUrl: string | null = null;
@@ -560,6 +586,13 @@ const ContributorsView = () => {
       } else if (form.templateImage) {
         imageUrl = form.templateImage;
       }
+      const letter = campaignNewsletter({
+        title: subject,
+        description,
+        category: form.category,
+        goal: form.goal_amount,
+        imageUrl,
+      });
       const { error } = await supabase.from("campaigns").insert({
         creator_id: user.id,
         title: subject,
@@ -587,14 +620,14 @@ const ContributorsView = () => {
       closeCampaign(false);
       toast.success("Campaign launched");
       try {
-        const from = await sendAsAsifOutlook(subject, body, emails);
+        const from = await sendAsAsifOutlook(subject, letter.text, emails, letter.html);
         await fetch("/api/inbox", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "send",
             authorName: "Asif",
-            body: `${subject}\n\n${body}`,
+            body: `${subject}\n\n${letter.text}`,
             recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
           }),
         }).catch(() => null);
@@ -602,7 +635,7 @@ const ContributorsView = () => {
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         if (message === "SENDER_OFF") {
-          downloadAsifOutlookFile(subject, body, emails);
+          downloadAsifOutlookFile(subject, letter.text, emails, letter.html);
           toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file. The email will be sent from asif@adb.org.");
         } else {
           toast.error(message || "The campaign is saved, but the email was not sent");
@@ -819,10 +852,18 @@ const ContributorsView = () => {
             <DialogTrigger asChild>
               <Button className="gap-2"><Plus className="h-4 w-4" /> Add Campaign</Button>
             </DialogTrigger>
-            <DialogContent className={`flex w-[calc(100%-1.5rem)] flex-col gap-0 overflow-hidden p-0 ${membersOpen ? "max-w-5xl" : "max-w-lg"}`}>
+            <DialogContent className={`flex w-[calc(100%-1.5rem)] flex-col gap-0 overflow-hidden p-0 ${previewOpen ? "max-w-2xl" : membersOpen ? "max-w-5xl" : "max-w-lg"}`}>
               <DialogHeader className="shrink-0 border-b bg-white px-6 py-4 pr-12">
-                <DialogTitle>New Campaign</DialogTitle>
+                <DialogTitle>{previewOpen ? "Email preview" : "New Campaign"}</DialogTitle>
               </DialogHeader>
+              {previewOpen ? (
+                <div className="flex h-[75vh] flex-col bg-[#f4f4f5]">
+                  <iframe title="Campaign email preview" className="min-h-0 w-full flex-1 border-0 bg-[#f4f4f5]" srcDoc={previewHtml} />
+                  <div className="border-t bg-white p-3">
+                    <Button type="button" variant="outline" className="w-full" onClick={() => setPreviewOpen(false)}>Back to form</Button>
+                  </div>
+                </div>
+              ) : (
               <div className={`grid ${membersOpen ? "md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]" : ""}`}>
                 <div className="space-y-3 bg-gray-100 px-6 py-4">
                   <div className="space-y-1.5"><Label>Title</Label><Input className="bg-white" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
@@ -834,7 +875,10 @@ const ContributorsView = () => {
                     </Select>
                   </div>
                   <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} />{form.templateImage && !form.file && <img src={form.templateImage} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}</div>
+                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} />{(filePreview || form.templateImage) && <img src={filePreview || form.templateImage} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}</div>
+                  <Button type="button" variant="outline" className="w-full gap-2 bg-white" onClick={() => setPreviewOpen(true)}>
+                    <Eye className="h-4 w-4" /> Preview
+                  </Button>
                   {!membersOpen && (
                     <Button className="w-full" type="button" onClick={openMembers} disabled={!form.title || !form.description || busy}>
                       Launch this Campaign Now
@@ -902,6 +946,7 @@ const ContributorsView = () => {
                   </div>
                 )}
               </div>
+              )}
             </DialogContent>
           </Dialog>
           </div>

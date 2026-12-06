@@ -1,12 +1,12 @@
 const OUTLOOK_SENDER = "http://127.0.0.1:47321/send";
 
-export async function sendAsAsifOutlook(subject: string, body: string, to: string[]) {
+export async function sendAsAsifOutlook(subject: string, body: string, to: string[], html = "") {
   let response: Response;
   try {
     response = await fetch(OUTLOOK_SENDER, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject, body, to }),
+      body: JSON.stringify({ subject, body, to, html }),
       signal: AbortSignal.timeout(60000),
     });
   } catch (error) {
@@ -20,8 +20,8 @@ export async function sendAsAsifOutlook(subject: string, body: string, to: strin
   return String(result.from || "asif@adb.org");
 }
 
-export function downloadAsifOutlookFile(subject: string, body: string, to: string[]) {
-  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ subject, body, to }))));
+export function downloadAsifOutlookFile(subject: string, body: string, to: string[], html = "") {
+  const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ subject, body, to, html }))));
   const script = `
 $ErrorActionPreference = 'Stop'
 $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}'))
@@ -35,7 +35,14 @@ if (-not $acct) { Write-Host 'asif@adb.org is not signed in to Outlook.'; Read-H
 $mail = $outlook.CreateItem(0)
 $mail.SendUsingAccount = $acct
 $mail.Subject = [string]$m.subject
-$mail.Body = [string]$m.body
+$html = ""
+if ($m.PSObject.Properties.Name -contains "html") { $html = [string]$m.html }
+if ($html.Trim()) {
+  $mail.BodyFormat = 2
+  $mail.HTMLBody = $html
+} else {
+  $mail.Body = [string]$m.body
+}
 foreach ($addr in @($m.to)) {
   $recip = $mail.Recipients.Add([string]$addr)
   $recip.Type = 1
