@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { getPortalRole, canAccessManager } from "@/pages/portalUtils";
 import { displayAlbumTitle } from "@/components/galleryUtils";
 import NewsTicker from "@/components/NewsTicker";
+import GalleryActivityBell from "@/components/GalleryActivityBell";
 import { LogOut, User, UserCircle, ArrowLeft, Menu, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -49,17 +50,22 @@ const Index = () => {
   const pageTitles: Record<string, string> = { dashboard: "Dashboard", calendar: "Calendar", reminders: "Reminder", staff: "Staff", gallery: "Gallery", retreats: "Office Retreats", contributors: "Contributors", budget: "Budget", profile: "Profile", messages: "Messages" };
   const sectionHeader = activeTab === "gallery" ? galleryHeader : activeTab === "retreats" ? retreatHeader : null;
 
-  useEffect(() => {
-    if (user && !localStorage.getItem("pw-reminder-dismissed")) {
-      setShowPasswordReminder(true);
-    }
-  }, [user]);
+  const [passwordPending, setPasswordPending] = useState(() => localStorage.getItem("pw-reminder-dismissed") !== "1");
 
-  const dismissReminder = (dontRemindAgain: boolean) => {
+  useEffect(() => {
+    if (!user || !passwordPending) return;
+    if (!localStorage.getItem("pw-reminder-seen")) setShowPasswordReminder(true);
+  }, [user, passwordPending]);
+
+  useEffect(() => {
+    const sync = () => setPasswordPending(localStorage.getItem("pw-reminder-dismissed") !== "1");
+    window.addEventListener("swr-password-updated", sync);
+    return () => window.removeEventListener("swr-password-updated", sync);
+  }, []);
+
+  const dismissReminder = () => {
     setShowPasswordReminder(false);
-    if (dontRemindAgain) {
-      localStorage.setItem("pw-reminder-dismissed", "1");
-    }
+    localStorage.setItem("pw-reminder-seen", "1");
   };
 
   const { data: profile } = useQuery({
@@ -122,7 +128,10 @@ const Index = () => {
                 <span className="text-xs text-muted-foreground whitespace-nowrap">{sectionHeader.albumMediaCount} media</span>
               </>
             ) : (
-              <span className="text-base font-bold text-primary">{pageTitles[activeTab] || activeTab}</span>
+              <span className="flex items-center gap-1.5 text-base font-bold text-primary">
+                {pageTitles[activeTab] || activeTab}
+                {activeTab === "gallery" && <GalleryActivityBell />}
+              </span>
             )}
           </div>
           <div className="flex items-center gap-1.5 ml-auto shrink-0">
@@ -130,10 +139,15 @@ const Index = () => {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button className="flex items-center gap-1.5 rounded-[8px] border bg-card/80 px-1.5 py-0.5 shadow-sm outline-none transition-colors hover:bg-card">
-                    <Avatar className="h-6 w-6 rounded-[8px]">
-                      <AvatarImage src={profile?.avatar_url || ""} className="rounded-[8px]" />
-                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-[8px] text-[9px]">{nameInitials}</AvatarFallback>
-                    </Avatar>
+                    <span className="relative">
+                      <Avatar className="h-6 w-6 rounded-[8px]">
+                        <AvatarImage src={profile?.avatar_url || ""} className="rounded-[8px]" />
+                        <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white rounded-[8px] text-[9px]">{nameInitials}</AvatarFallback>
+                      </Avatar>
+                      {passwordPending && (
+                        <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-red-600 text-[9px] font-bold leading-none text-white">!</span>
+                      )}
+                    </span>
                     <div className="min-w-0 text-left leading-none hidden sm:block">
                       <p className="whitespace-nowrap text-[10px] font-semibold text-foreground leading-tight">{displayName}</p>
                       <p className="text-[8px] uppercase tracking-wide text-muted-foreground leading-tight">{role}</p>
@@ -181,7 +195,7 @@ const Index = () => {
         </div>
       </main>
       <NewsTicker />
-      <Dialog open={showPasswordReminder} onOpenChange={(open) => { if (!open) dismissReminder(false); }}>
+      <Dialog open={showPasswordReminder} onOpenChange={(open) => { if (!open) dismissReminder(); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Update Your Password</DialogTitle>
@@ -189,13 +203,6 @@ const Index = () => {
               Please update your password by navigating to the top right of your profile and choosing your own password.
             </DialogDescription>
           </DialogHeader>
-          <label className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer">
-            <input type="checkbox" className="rounded" onClick={(e) => {
-              const checked = (e.target as HTMLInputElement).checked;
-              dismissReminder(checked);
-            }} />
-            I already updated my password &mdash; don't remind me again
-          </label>
         </DialogContent>
       </Dialog>
     </div>

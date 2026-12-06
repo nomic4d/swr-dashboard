@@ -18,6 +18,7 @@ import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
 import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
 import { campaignNewsletter } from "@/lib/campaignEmail";
+import { EVENT_COLOR_DEFAULT, EVENT_COLORS } from "@/lib/eventColors";
 import { uploadPublicFile } from "@/lib/blobUpload";
 import { jsPDF } from "jspdf";
 
@@ -182,7 +183,7 @@ const ContributorsView = () => {
   const canEditAmounts = canAccessManager(role);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const emptyForm = { title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null, templateImage: "" };
+  const emptyForm = { title: "", description: "", category: "Donation", goal_amount: "", file: null as File | null, templateImage: "", theme_color: EVENT_COLOR_DEFAULT };
   const [form, setForm] = useState(emptyForm);
   const [membersOpen, setMembersOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -198,6 +199,19 @@ const ContributorsView = () => {
   const [recordSearch, setRecordSearch] = useState("");
   const [recordUser, setRecordUser] = useState("all");
   const [donorList, setDonorList] = useState<"pending" | "approved">("pending");
+  const [removedDonationIds, setRemovedDonationIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("swr-removed-donations") || "[]"); } catch { return []; }
+  });
+  const [dummyHidden, setDummyHidden] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("swr-hidden-donors") || "[]"); } catch { return []; }
+  });
+  const [dummyPending, setDummyPending] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("swr-pending-donors") || "[]"); } catch { return []; }
+  });
+  const [dummyAmounts, setDummyAmounts] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem("swr-donor-amounts") || "{}"); } catch { return {}; }
+  });
+  const [amountEdit, setAmountEdit] = useState<{ id: string; kind: "row" | "dummy"; label: string; amount: string } | null>(null);
   const [approvedIds, setApprovedIds] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem("swr-approved-donations") || "[]"); } catch { return []; }
   });
@@ -315,10 +329,10 @@ const ContributorsView = () => {
       current.count += count;
       totals.set(key, current);
     };
-    DUMMY_DONORS.forEach((donor) => add(donor.name, donor.total, donor.count));
+    DUMMY_DONORS.filter((donor) => !dummyHidden.includes(donor.name)).forEach((donor) => add(donor.name, dummyAmounts[donor.name] ?? donor.total, donor.count));
     contributions.forEach((row) => add(row.contributor_name || "Unknown", Number(row.amount) || 0));
     return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-  }, [contributions, staffTable]);
+  }, [contributions, staffTable, dummyHidden, dummyAmounts]);
   const recordCategories = useMemo(() => {
     const extras = campaigns.map((campaign) => campaign.category).filter((category) => category && !CATEGORIES.includes(category));
     return [...CATEGORIES, ...new Set(extras)];
@@ -522,7 +536,8 @@ const ContributorsView = () => {
     category: form.category,
     goal: form.goal_amount,
     imageUrl: filePreview || form.templateImage,
-  }).html, [form.title, form.description, form.category, form.goal_amount, form.templateImage, filePreview]);
+    headerColor: form.theme_color,
+  }).html, [form.title, form.description, form.category, form.goal_amount, form.templateImage, form.theme_color, filePreview]);
 
   const openMembers = () => {
     if (!form.title.trim() || !form.description.trim()) {
@@ -592,6 +607,7 @@ const ContributorsView = () => {
         category: form.category,
         goal: form.goal_amount,
         imageUrl,
+        headerColor: form.theme_color,
       });
       const { error } = await supabase.from("campaigns").insert({
         creator_id: user.id,
@@ -815,19 +831,132 @@ const ContributorsView = () => {
       localStorage.setItem("swr-approved-donations", JSON.stringify(next));
       return next;
     });
+    setDonorList("approved");
+    toast.success("Approved");
   };
+  const approveDummy = (name: string) => {
+    setDummyPending((current) => {
+      const next = current.filter((item) => item !== name);
+      localStorage.setItem("swr-pending-donors", JSON.stringify(next));
+      return next;
+    });
+    setDonorList("approved");
+    toast.success("Approved");
+  };
+  const recentContributions = contributions.filter((row) => !removedDonationIds.includes(row.id));
+  const rememberRemoved = (id: string) => {
+    setRemovedDonationIds((current) => {
+      if (current.includes(id)) return current;
+      const next = [...current, id];
+      localStorage.setItem("swr-removed-donations", JSON.stringify(next));
+      return next;
+    });
+    setApprovedIds((current) => {
+      const next = current.filter((item) => item !== id);
+      localStorage.setItem("swr-approved-donations", JSON.stringify(next));
+      return next;
+    });
+  };
+  const moveDonationToPending = (id: string) => {
+    setApprovedIds((current) => {
+      const next = current.filter((item) => item !== id);
+      localStorage.setItem("swr-approved-donations", JSON.stringify(next));
+      return next;
+    });
+    setDonorList("pending");
+    toast.success("Moved to pending");
+  };
+  const deleteDonation = async (id: string) => {
+    if (!window.confirm("Delete this donor?")) return;
+    try {
+      const store = await readGifts();
+      if (store.gifts.some((gift) => gift.id === id)) {
+        await writeGifts(store.id, store.gifts.filter((gift) => gift.id !== id));
+      }
+      await supabase.from("contributions").delete().eq("id", id);
+      rememberRemoved(id);
+      queryClient.invalidateQueries({ queryKey: ["contributions"] });
+      toast.success("Donor removed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the donor");
+    }
+  };
+  const moveDummyToPending = (name: string) => {
+    setDummyPending((current) => {
+      const next = current.includes(name) ? current : [...current, name];
+      localStorage.setItem("swr-pending-donors", JSON.stringify(next));
+      return next;
+    });
+    setDonorList("pending");
+    toast.success("Moved to pending");
+  };
+  const deleteDummyDonor = (name: string) => {
+    if (!window.confirm("Delete this donor?")) return;
+    setDummyHidden((current) => {
+      const next = current.includes(name) ? current : [...current, name];
+      localStorage.setItem("swr-hidden-donors", JSON.stringify(next));
+      return next;
+    });
+    setDummyPending((current) => {
+      const next = current.filter((item) => item !== name);
+      localStorage.setItem("swr-pending-donors", JSON.stringify(next));
+      return next;
+    });
+    toast.success("Donor removed");
+  };
+  const saveDonorAmount = async () => {
+    if (!amountEdit) return;
+    const amount = Number(String(amountEdit.amount).replace(/,/g, ""));
+    if (!Number.isFinite(amount) || amount < 0) {
+      toast.error("Enter a valid amount");
+      return;
+    }
+    if (amountEdit.kind === "dummy") {
+      const next = { ...dummyAmounts, [amountEdit.id]: amount };
+      localStorage.setItem("swr-donor-amounts", JSON.stringify(next));
+      setDummyAmounts(next);
+      setAmountEdit(null);
+      toast.success("Amount updated");
+      return;
+    }
+    try {
+      const store = await readGifts();
+      if (store.gifts.some((gift) => gift.id === amountEdit.id)) {
+        await writeGifts(store.id, store.gifts.map((gift) => gift.id === amountEdit.id ? { ...gift, amount } : gift));
+      } else {
+        const { error } = await supabase.from("contributions").update({ amount }).eq("id", amountEdit.id);
+        if (error) throw error;
+      }
+      queryClient.invalidateQueries({ queryKey: ["contributions"] });
+      setAmountEdit(null);
+      toast.success("Amount updated");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update the amount");
+    }
+  };
+  const donorActions = (actions: { onDelete: () => void; onPending: () => void; onEdit: () => void; onApprove: () => void }) => canEditAmounts ? (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <button type="button" className="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-200" onClick={actions.onDelete}>Delete</button>
+      <button type="button" className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-200" onClick={actions.onPending}>Move to pending</button>
+      <button type="button" className="rounded-full bg-sky-100 px-2.5 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-200" onClick={actions.onEdit}>Edit Amount</button>
+      <button type="button" className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-200" onClick={actions.onApprove}>Approve</button>
+    </div>
+  ) : null;
   const isTodayDonation = (value: string) => {
     const date = new Date(value);
     const now = new Date();
     return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
   };
-  const pendingDonations = contributions.filter((row) => {
+  const pendingDonations = recentContributions.filter((row) => {
     if (approvedIds.includes(row.id)) return false;
     const name = donorName(row.contributor_name, staffTable).toLowerCase();
     if (name.includes("hussain")) return true;
     return name.startsWith("asif") && isTodayDonation(row.created_at);
   });
-  const approvedDonations = contributions.filter((row) => approvedIds.includes(row.id));
+  const approvedDonations = recentContributions.filter((row) => approvedIds.includes(row.id));
+  const visibleDummyDonors = DUMMY_DONORS.filter((donor) => !dummyHidden.includes(donor.name)).map((donor) => ({ ...donor, total: dummyAmounts[donor.name] ?? donor.total }));
+  const pendingDummyDonors = visibleDummyDonors.filter((donor) => dummyPending.includes(donor.name));
+  const approvedDummyDonors = visibleDummyDonors.filter((donor) => !dummyPending.includes(donor.name));
   const medalColor = (i: number) =>
     i === 0 ? "text-yellow-500" : i === 1 ? "text-slate-400" : i === 2 ? "text-amber-700" : "text-muted-foreground";
 
@@ -852,38 +981,50 @@ const ContributorsView = () => {
             <DialogTrigger asChild>
               <Button className="gap-2"><Plus className="h-4 w-4" /> Add Campaign</Button>
             </DialogTrigger>
-            <DialogContent className={`flex w-[calc(100%-1.5rem)] flex-col gap-0 overflow-hidden p-0 ${previewOpen ? "max-w-2xl" : membersOpen ? "max-w-5xl" : "max-w-lg"}`}>
+            <DialogContent className={`flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 ${previewOpen ? "max-w-2xl" : membersOpen ? "max-w-5xl" : "max-w-lg [@media(max-height:860px)]:max-w-3xl"}`}>
               <DialogHeader className="shrink-0 border-b bg-white px-6 py-4 pr-12">
                 <DialogTitle>{previewOpen ? "Email preview" : "New Campaign"}</DialogTitle>
               </DialogHeader>
               {previewOpen ? (
-                <div className="flex h-[75vh] flex-col bg-[#f4f4f5]">
+                <div className="flex min-h-0 flex-1 flex-col bg-[#f4f4f5]">
                   <iframe title="Campaign email preview" className="min-h-0 w-full flex-1 border-0 bg-[#f4f4f5]" srcDoc={previewHtml} />
                   <div className="border-t bg-white p-3">
                     <Button type="button" variant="outline" className="w-full" onClick={() => setPreviewOpen(false)}>Back to form</Button>
                   </div>
                 </div>
               ) : (
-              <div className={`grid ${membersOpen ? "md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]" : ""}`}>
-                <div className="space-y-3 bg-gray-100 px-6 py-4">
-                  <div className="space-y-1.5"><Label>Title</Label><Input className="bg-white" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label>Description</Label><Textarea className="bg-white" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label>Category</Label>
-                    <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
-                      <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
-                      <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-                    </Select>
+              <div className={`grid min-h-0 flex-1 overflow-hidden ${membersOpen ? "md:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]" : ""}`}>
+                <div className="flex min-h-0 flex-col bg-gray-100">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto px-6 py-4 [@media(max-height:860px)]:grid-cols-2">
+                    <div className="space-y-1.5 [@media(max-height:860px)]:col-span-2">
+                      <Label>Header color</Label>
+                      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+                        {EVENT_COLORS.map((color) => (
+                          <button key={color} type="button" aria-label={color} onClick={() => setForm({ ...form, theme_color: color })} className={`h-6 w-6 shrink-0 rounded-full border border-black/10 ${form.theme_color.toLowerCase() === color.toLowerCase() ? "ring-2 ring-offset-2 ring-slate-900" : ""}`} style={{ backgroundColor: color }} />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5"><Label>Title</Label><Input className="bg-white" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
+                    <div className="space-y-1.5 [@media(max-height:860px)]:row-span-2"><Label>Description</Label><Textarea className="bg-white" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+                    <div className="space-y-1.5"><Label>Category</Label>
+                      <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+                        <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                        <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
+                    <div className="space-y-1.5 [@media(max-height:860px)]:col-span-2"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} />{(filePreview || form.templateImage) && <img src={filePreview || form.templateImage} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}</div>
                   </div>
-                  <div className="space-y-1.5"><Label>Fundraising goal (PKR)</Label><Input className="bg-white" type="number" min="0" value={form.goal_amount} onChange={(e) => setForm({ ...form, goal_amount: e.target.value })} /></div>
-                  <div className="space-y-1.5"><Label>Image (optional)</Label><Input className="bg-white" type="file" accept="image/*" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] ?? null })} />{(filePreview || form.templateImage) && <img src={filePreview || form.templateImage} alt="" className="mt-2 h-24 w-full rounded-md object-cover" />}</div>
-                  <Button type="button" variant="outline" className="w-full gap-2 bg-white" onClick={() => setPreviewOpen(true)}>
-                    <Eye className="h-4 w-4" /> Preview
-                  </Button>
-                  {!membersOpen && (
-                    <Button className="w-full" type="button" onClick={openMembers} disabled={!form.title || !form.description || busy}>
-                      Launch this Campaign Now
+                  <div className="shrink-0 space-y-2 border-t bg-gray-100 px-6 py-3">
+                    <Button type="button" variant="outline" className="w-full gap-2 bg-white" onClick={() => setPreviewOpen(true)}>
+                      <Eye className="h-4 w-4" /> Preview
                     </Button>
-                  )}
+                    {!membersOpen && (
+                      <Button className="w-full" type="button" onClick={openMembers} disabled={!form.title || !form.description || busy}>
+                        Launch this Campaign Now
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {membersOpen && (
                   <div className="relative border-t bg-gray-100 md:border-l md:border-t-0">
@@ -957,7 +1098,7 @@ const ContributorsView = () => {
         <TabsList className={`grid h-16 w-full items-stretch gap-0 rounded-b-none rounded-t-[8px] border-b-4 border-orange-500 bg-slate-100 p-0 ${canEditAmounts ? "grid-cols-4" : "grid-cols-3"}`}>
           <TabsTrigger value="campaigns" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Heart className="h-4 w-4" /> Campaign</TabsTrigger>
           {canEditAmounts && <TabsTrigger value="records" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Users className="h-4 w-4" /> Donor Records</TabsTrigger>}
-          <TabsTrigger value="recent" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><HandHeart className="h-4 w-4" /> Recent Donations</TabsTrigger>
+          <TabsTrigger value="recent" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><HandHeart className="h-4 w-4" /> Recent Donors</TabsTrigger>
           <TabsTrigger value="leaderboard" className="h-full gap-2 rounded-b-none rounded-t-[8px] text-base font-semibold text-slate-500 shadow-none data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-none"><Trophy className="h-4 w-4" /> Top Donors</TabsTrigger>
         </TabsList>
 
@@ -978,7 +1119,7 @@ const ContributorsView = () => {
                       </div>
                     </div>
                     {canEditAmounts && !myContribute ? (
-                      <Button size="sm" className="mt-2 w-full gap-2" onClick={() => { setForm({ ...CHRISTMAS_TEMPLATE, file: null, templateImage: CHRISTMAS_TEMPLATE.image }); setMembersOpen(false); setOpen(true); }}>
+                      <Button size="sm" className="mt-2 w-full gap-2" onClick={() => { setForm({ ...CHRISTMAS_TEMPLATE, file: null, templateImage: CHRISTMAS_TEMPLATE.image, theme_color: EVENT_COLOR_DEFAULT }); setMembersOpen(false); setOpen(true); }}>
                         <Plus className="h-4 w-4" /> Use this template
                       </Button>
                     ) : user ? (
@@ -1032,7 +1173,7 @@ const ContributorsView = () => {
                         </div>
                       </div>
                       {canEditAmounts && !myContribute ? (
-                        <Button size="sm" className="w-full mt-2 gap-2" onClick={() => { setForm({ title: c.title || "", description: c.description || "", category: c.category || "Donation", goal_amount: String(goal || ""), file: null, templateImage: thumb }); setMembersOpen(false); setOpen(true); }}>
+                        <Button size="sm" className="w-full mt-2 gap-2" onClick={() => { setForm({ title: c.title || "", description: c.description || "", category: c.category || "Donation", goal_amount: String(goal || ""), file: null, templateImage: thumb, theme_color: EVENT_COLOR_DEFAULT }); setMembersOpen(false); setOpen(true); }}>
                           <Plus className="h-4 w-4" /> Use this template
                         </Button>
                       ) : user ? (
@@ -1088,7 +1229,7 @@ const ContributorsView = () => {
             <button type="button" onClick={() => setDonorList("approved")} className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${donorList === "approved" ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"}`}>Approve</button>
           </div>
           {donorList === "pending" ? (
-            pendingDonations.length === 0 ? (
+            pendingDonations.length === 0 && pendingDummyDonors.length === 0 ? (
               <div className="glass-card rounded-xl p-12 text-center text-muted-foreground">
                 <HandHeart className="h-10 w-10 mx-auto mb-3 opacity-40" />
                 <p>No donations are waiting for approval.</p>
@@ -1108,6 +1249,12 @@ const ContributorsView = () => {
                           <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
                           <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{noteText ? ` · ${noteText}` : ""}</p>
                           {proofUrl && <a href={proofUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-orange-600">View payment screenshot</a>}
+                          {donorActions({
+                            onDelete: () => deleteDonation(c.id),
+                            onPending: () => moveDonationToPending(c.id),
+                            onEdit: () => setAmountEdit({ id: c.id, kind: "row", label: donorName(c.contributor_name, staffTable), amount: String(c.amount) }),
+                            onApprove: () => approveDonation(c.id),
+                          })}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
@@ -1115,29 +1262,50 @@ const ContributorsView = () => {
                           <p className="font-semibold text-primary">PKR {Number(c.amount).toLocaleString()}</p>
                           <p className="text-[10px] text-muted-foreground">{new Date(c.created_at).toLocaleDateString()}</p>
                         </div>
-                        {canEditAmounts && (
-                          <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => approveDonation(c.id)}>Approve</Button>
-                        )}
                       </div>
                     </div>
                   );
                 })}
+                {pendingDummyDonors.map((donor) => (
+                  <div key={`pending-${donor.name}`} className="glass-card rounded-lg p-3 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donor.name.slice(0, 1)}</span>
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">{donor.name}</p>
+                        <p className="text-xs text-muted-foreground">{donor.count} contribution{donor.count > 1 ? "s" : ""} · {donor.campaign}</p>
+                        {donorActions({
+                          onDelete: () => deleteDummyDonor(donor.name),
+                          onPending: () => moveDummyToPending(donor.name),
+                          onEdit: () => setAmountEdit({ id: donor.name, kind: "dummy", label: donor.name, amount: String(donor.total) }),
+                          onApprove: () => approveDummy(donor.name),
+                        })}
+                      </div>
+                    </div>
+                    <p className="font-semibold text-primary">PKR {donor.total.toLocaleString()}</p>
+                  </div>
+                ))}
               </div>
             )
           ) : (
-            <div className="space-y-2">
-              {DUMMY_DONORS.map((donor) => (
-                <div key={donor.name} className="glass-card rounded-lg p-3 flex items-center justify-between">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-4 w-4" /></span>
-                    <div className="min-w-0">
-                      <p className="font-medium text-foreground">{donor.name}</p>
-                      <p className="text-xs text-muted-foreground">{donor.count} contribution{donor.count > 1 ? "s" : ""} · Top donor</p>
+              <div className="space-y-2">
+                {approvedDummyDonors.map((donor) => (
+                  <div key={donor.name} className="glass-card rounded-lg p-3 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-4 w-4" /></span>
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">{donor.name}</p>
+                        <p className="text-xs text-muted-foreground">{donor.count} contribution{donor.count > 1 ? "s" : ""} · Top donor</p>
+                        {donorActions({
+                          onDelete: () => deleteDummyDonor(donor.name),
+                          onPending: () => moveDummyToPending(donor.name),
+                          onEdit: () => setAmountEdit({ id: donor.name, kind: "dummy", label: donor.name, amount: String(donor.total) }),
+                          onApprove: () => approveDummy(donor.name),
+                        })}
+                      </div>
                     </div>
+                    <p className="font-semibold text-primary">PKR {donor.total.toLocaleString()}</p>
                   </div>
-                  <p className="font-semibold text-primary">PKR {donor.total.toLocaleString()}</p>
-                </div>
-              ))}
+                ))}
               {approvedDonations.map((c) => {
                 const camp = c.campaigns as { title: string } | null;
                 return (
@@ -1147,6 +1315,12 @@ const ContributorsView = () => {
                       <div className="min-w-0">
                         <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
                         <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}</p>
+                        {donorActions({
+                          onDelete: () => deleteDonation(c.id),
+                          onPending: () => moveDonationToPending(c.id),
+                          onEdit: () => setAmountEdit({ id: c.id, kind: "row", label: donorName(c.contributor_name, staffTable), amount: String(c.amount) }),
+                          onApprove: () => approveDonation(c.id),
+                        })}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -1283,6 +1457,19 @@ const ContributorsView = () => {
           </TabsContent>
         )}
       </Tabs>
+
+      <Dialog open={Boolean(amountEdit)} onOpenChange={(open) => { if (!open) setAmountEdit(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Edit Amount · {amountEdit?.label}</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Amount (PKR)</Label>
+              <Input type="number" min="0" value={amountEdit?.amount || ""} onChange={(event) => setAmountEdit((current) => current ? { ...current, amount: event.target.value } : current)} />
+            </div>
+            <Button className="w-full" onClick={saveDonorAmount}>Save amount</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">

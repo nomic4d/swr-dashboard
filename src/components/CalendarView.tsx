@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { format, isPast } from "date-fns";
+import { eachDayOfInterval, endOfMonth, endOfWeek, format, isSameMonth, isToday, startOfMonth, startOfWeek } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,9 +11,8 @@ import { getPortalRole, canAccessManager } from "@/pages/portalUtils";
 import { toast } from "sonner";
 import CalendarEventModal from "./CalendarEventModal";
 import { applyEventSchedule, CANONICAL_EVENTS } from "./calendarUtils";
+import { EVENT_COLOR_DEFAULT, EVENT_COLORS, headerInk, readThemeColor } from "@/lib/eventColors";
 import {
-  MapPin,
-  Calendar as CalendarIcon,
   Loader2,
   Citrus,
   Moon,
@@ -28,10 +27,7 @@ import {
   Gift,
   Sparkles,
   Plus,
-  Eye,
-  Pencil,
   Trash2,
-  CalendarDays,
   Send,
 } from "lucide-react";
 
@@ -130,6 +126,7 @@ const CalendarView = () => {
     event_date: format(new Date(), "yyyy-MM-dd"),
     event_time: "",
     timings: "",
+    theme_color: EVENT_COLOR_DEFAULT,
   });
   const [isEditing, setIsEditing] = useState(false);
   const [openNotify, setOpenNotify] = useState(false);
@@ -186,7 +183,8 @@ const CalendarView = () => {
     };
     const timings = readLine("Timings:") || event?.start_time || "";
     const nightStay = readLine("Night Stay:");
-    const body = parts.filter((part: string) => !/^(Timings|Category|Location Link|Organizer Phone|Organizer|Departure Time|Arrival Time|Night Stay):/i.test(part)).join("\n\n");
+    const body = parts.filter((part: string) => !/^(Timings|Category|Location Link|Organizer Phone|Organizer|Departure Time|Arrival Time|Night Stay|Theme Color):/i.test(part)).join("\n\n");
+    const savedColor = readLine("Theme Color:");
 
     return {
       title: event?.title || "",
@@ -202,104 +200,14 @@ const CalendarView = () => {
       event_date: (event?.event_date || format(new Date(), "yyyy-MM-dd")).slice(0, 10),
       event_time: event?.event_time || "",
       timings,
+      theme_color: /^#[0-9a-fA-F]{6}$/.test(savedColor) ? savedColor : EVENT_COLOR_DEFAULT,
     };
-  };
-
-  const renderCard = (event: any, index: number) => {
-    const past = event.event_date ? isPast(new Date(event.event_date)) : false;
-    const theme = themeForEvent(event);
-    const Icon = theme.icon;
-    const photo = eventPhoto(event);
-
-    return (
-      <div key={event.id} className="relative rounded-xl overflow-hidden bg-card border border-border/50 shadow-sm hover:shadow-md transition-shadow min-h-[220px]">
-        <div
-          className="p-3 relative overflow-hidden min-h-[148px]"
-          style={photo ? { backgroundImage: `url(${photo})`, backgroundSize: "cover", backgroundPosition: eventPhotoPosition(event) } : undefined}
-        >
-          <div className={`absolute inset-0 bg-gradient-to-br ${theme.gradient} ${photo ? "opacity-90" : "opacity-100"}`} />
-          <div className="absolute -right-4 -top-4 opacity-15">
-            <Icon className="h-24 w-24 text-white" strokeWidth={1.2} />
-          </div>
-          <div className="relative flex items-center justify-between">
-            <div className={`p-1.5 rounded-lg bg-white/25 backdrop-blur-sm ring-2 ${theme.ring}`}>
-              <Icon className="h-4 w-4 text-white" strokeWidth={2.2} />
-            </div>
-            <span className="text-[10px] bg-white/25 text-white px-2 py-0.5 rounded-full font-bold backdrop-blur-sm">#{event.event_number}</span>
-          </div>
-          <h3 className="relative text-xl font-bold text-white mt-2 leading-tight drop-shadow">{event.title}</h3>
-          <p className="relative text-white/80 text-[10px] font-medium mt-0.5">{event.month}</p>
-        </div>
-        <div className="flex items-end justify-between gap-2 p-2.5">
-          <div className="min-w-0 space-y-1">
-            {event.event_date && (
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <CalendarIcon className="h-3 w-3" />
-                <span>{format(new Date(event.event_date), "MMM d, yyyy")}</span>
-              </div>
-            )}
-            {event.location && (
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <MapPin className="h-3 w-3" />
-                <span className="truncate">{event.location}</span>
-              </div>
-            )}
-            {past && <span className="inline-block text-[10px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded">Completed</span>}
-          </div>
-          {canManage && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); handleNotify(event); }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] bg-orange-500 px-2 py-1 text-[10px] font-medium text-white hover:bg-orange-600"
-              title="Send notification"
-            >
-              <Send className="h-3 w-3" /> Notify
-            </button>
-          )}
-        </div>
-        <div className="absolute top-2 right-2 flex gap-1 z-10">
-          {canManage && (
-            <>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleEditEvent(event); }}
-                className="p-1.5 rounded-full bg-white/80 hover:bg-white text-foreground/70 hover:text-foreground shadow-sm transition-colors"
-                title="Edit event"
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); if (confirm("Delete this event?")) deleteEvent.mutate(event.id); }}
-                className="p-1.5 rounded-full bg-white/80 hover:bg-white text-foreground/70 hover:text-destructive shadow-sm transition-colors"
-                title="Delete event"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </>
-          )}
-          <button
-            onClick={(e) => { e.stopPropagation(); handleOpenEvent(event); }}
-            className="p-1.5 rounded-full bg-white/80 hover:bg-white text-foreground/70 hover:text-foreground shadow-sm transition-colors"
-            title="Event info"
-          >
-            <Eye className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-    );
   };
 
   const handleOpenEvent = (event: any) => {
     setSelectedEvent(event);
     setForm(getFormValues(event));
     setIsEditing(false);
-    setIsDetailsOpen(true);
-  };
-
-  const handleEditEvent = (event: any) => {
-    setSelectedEvent(event);
-    setForm(getFormValues(event));
-    setOpenNotify(false);
-    setIsEditing(true);
     setIsDetailsOpen(true);
   };
 
@@ -327,6 +235,7 @@ const CalendarView = () => {
       form.departure_time ? `Departure Time: ${form.departure_time}` : "",
       form.arrival_time ? `Arrival Time: ${form.arrival_time}` : "",
       `Night Stay: ${form.is_night_stay ? "Yes" : "No"}`,
+      `Theme Color: ${/^#[0-9a-fA-F]{6}$/.test(form.theme_color || "") ? form.theme_color : EVENT_COLOR_DEFAULT}`,
     ].filter(Boolean);
     const combinedDescription = [form.description, ...detailLines].filter(Boolean).join("\n\n");
     const eventDate = new Date(`${form.event_date}T12:00:00`);
@@ -367,15 +276,23 @@ const CalendarView = () => {
       event_date: format(new Date(), "yyyy-MM-dd"),
       event_time: "",
       timings: "",
+      theme_color: EVENT_COLOR_DEFAULT,
     });
   };
+
+  const calendarYear = useMemo(() => {
+    const years = visibleEvents.map((event) => String(event.event_date || "").slice(0, 4)).filter((year) => /^\d{4}$/.test(year));
+    return Number(years.sort()[0] || new Date().getFullYear());
+  }, [visibleEvents]);
+  const todayKey = format(new Date(), "yyyy-MM-dd");
+  const weekdayLabels = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
   return (
     <div className="space-y-3 animate-fade-in">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-bold text-foreground">Events</h2>
-          <p className="text-[11px] text-muted-foreground">Upcoming and past events</p>
+          <h2 className="text-lg font-bold text-foreground">{calendarYear} Calendar</h2>
+          <p className="text-[11px] text-muted-foreground">Months with an event are highlighted. The bubble pulses on an upcoming event.</p>
         </div>
         <div className="flex gap-2">
           {canManage && (
@@ -383,9 +300,9 @@ const CalendarView = () => {
               <DialogTrigger asChild>
                 <Button size="sm" className="gap-1"><Plus className="h-3.5 w-3.5" /> New</Button>
               </DialogTrigger>
-                <DialogContent className="max-w-lg">
-                  <DialogHeader><DialogTitle>Create event</DialogTitle></DialogHeader>
-                  <div className="space-y-2">
+                <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-1rem)] max-w-lg flex-col overflow-hidden [@media(max-height:860px)]:max-w-3xl">
+                  <DialogHeader className="shrink-0"><DialogTitle>Create event</DialogTitle></DialogHeader>
+                  <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto [@media(max-height:860px)]:grid-cols-2">
                     <Input placeholder="Event name" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
                     {restrictedKeywords.some((k) => form.title.trim().toLowerCase().includes(k)) && (
                       <p className="text-[11px] text-destructive">This title is restricted</p>
@@ -394,7 +311,15 @@ const CalendarView = () => {
                     <Textarea placeholder="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                     <Input placeholder="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
                     <Input type="date" value={form.event_date} onChange={(e) => setForm({ ...form, event_date: e.target.value })} />
-                    <Button size="sm" className="w-full" onClick={handleCreateEvent} disabled={restrictedKeywords.some((k) => form.title.trim().toLowerCase().includes(k))}>Save event</Button>
+                    <div className="[@media(max-height:860px)]:col-span-2">
+                      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Header color</p>
+                      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+                        {EVENT_COLORS.map((color) => (
+                          <button key={color} type="button" aria-label={color} onClick={() => setForm({ ...form, theme_color: color })} className={`h-6 w-6 shrink-0 rounded-full border border-black/10 ${String(form.theme_color).toLowerCase() === color.toLowerCase() ? "ring-2 ring-offset-2 ring-slate-900" : ""}`} style={{ backgroundColor: color }} />
+                        ))}
+                      </div>
+                    </div>
+                    <Button size="sm" className="w-full [@media(max-height:860px)]:col-span-2" onClick={handleCreateEvent} disabled={restrictedKeywords.some((k) => form.title.trim().toLowerCase().includes(k))}>Save event</Button>
                   </div>
                 </DialogContent>
             </Dialog>
@@ -409,8 +334,79 @@ const CalendarView = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        {visibleEvents.map((event, index) => renderCard(event, index))}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 12 }, (_, monthIndex) => {
+          const monthDate = new Date(calendarYear, monthIndex, 1);
+          const days = eachDayOfInterval({
+            start: startOfWeek(startOfMonth(monthDate)),
+            end: endOfWeek(endOfMonth(monthDate)),
+          });
+          const monthEvents = visibleEvents.filter((event) => String(event.event_date || "").slice(0, 7) === format(monthDate, "yyyy-MM"));
+          const upcoming = monthEvents.filter((event) => String(event.event_date || "").slice(0, 10) >= todayKey);
+          const lead = upcoming[0] || monthEvents[0];
+          const theme = monthEvents.length ? themeForEvent(lead) : null;
+          const accent = readThemeColor(lead);
+          return (
+            <section key={monthIndex} className={`relative rounded-xl border bg-card p-3 shadow-sm ${theme ? "border-transparent ring-2 ring-orange-200" : "border-border/60"}`}>
+              <div className={`mb-2 flex items-center justify-between rounded-lg px-2 py-1.5 ${accent ? "" : theme ? `bg-gradient-to-r ${theme.gradient} text-white` : "bg-muted text-muted-foreground"}`} style={accent ? { backgroundColor: accent, color: headerInk(accent) } : undefined}>
+                <p className="text-sm font-bold">{format(monthDate, "MMMM")}</p>
+                {upcoming.length > 0 && (
+                  <span className="relative flex h-5 min-w-5 items-center justify-center">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white/80" />
+                    <span className="relative flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1 text-[10px] font-bold text-orange-600">{upcoming.length}</span>
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-medium text-muted-foreground">
+                {weekdayLabels.map((label) => <span key={label}>{label}</span>)}
+              </div>
+              <div className="mt-1 grid grid-cols-7 gap-1">
+                {days.map((day) => {
+                  const key = format(day, "yyyy-MM-dd");
+                  const inMonth = isSameMonth(day, monthDate);
+                  const hits = monthEvents.filter((event) => String(event.event_date || "").slice(0, 10) === key);
+                  const soon = hits.some((event) => key >= todayKey);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={!hits.length}
+                      onClick={() => hits[0] && handleOpenEvent(hits[0])}
+                      className={`relative mx-auto flex h-7 w-7 items-center justify-center rounded-full text-[11px] ${
+                        !inMonth ? "text-transparent" : hits.length ? `${accent ? "" : `bg-gradient-to-br ${theme?.gradient}`} font-bold text-white` : isToday(day) ? "font-bold text-orange-600 ring-1 ring-orange-400" : "text-foreground"
+                      } ${hits.length ? "cursor-pointer" : "cursor-default"}`}
+                      style={inMonth && hits.length && accent ? { backgroundColor: accent } : undefined}
+                    >
+                      {inMonth ? format(day, "d") : ""}
+                      {soon && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-ping rounded-full bg-orange-500" />}
+                    </button>
+                  );
+                })}
+              </div>
+              {monthEvents.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {monthEvents.map((event) => (
+                    <div key={event.id} className="flex items-center gap-1">
+                      <button type="button" onClick={() => handleOpenEvent(event)} className="min-w-0 flex-1 truncate text-left text-[11px] font-medium text-foreground hover:underline">
+                        {format(new Date(`${String(event.event_date).slice(0, 10)}T12:00:00`), "d MMM")} · {event.title}
+                      </button>
+                      {canManage && (
+                        <>
+                          <button type="button" title="Send notification" onClick={() => handleNotify(event)} className="text-orange-600 hover:text-orange-700">
+                            <Send className="h-3 w-3" />
+                          </button>
+                          <button type="button" title="Delete event" onClick={() => { if (confirm("Delete this event?")) deleteEvent.mutate(event.id); }} className="text-muted-foreground hover:text-destructive">
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
       </div>
 
       <CalendarEventModal

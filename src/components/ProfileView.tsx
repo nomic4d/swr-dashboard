@@ -196,6 +196,8 @@ const ProfileView = () => {
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw error;
+      localStorage.setItem("pw-reminder-dismissed", "1");
+      window.dispatchEvent(new Event("swr-password-updated"));
       toast.success("Password changed");
       setPwOpen(false);
       setNewPassword("");

@@ -1,3 +1,16 @@
+import { EVENT_COLOR_DEFAULT, headerInk } from "@/lib/eventColors";
+
+export const emailBrandHeader = (label: string, color = EVENT_COLOR_DEFAULT) => {
+  const ink = headerInk(color);
+  const mute = ink === "#ffffff" ? "#d6e4ff" : "#3f3f46";
+  return `<tr>
+  <td bgcolor="${color}" style="background:${color};padding:22px 28px;font-family:Arial,Helvetica,sans-serif;">
+    <p style="margin:0;font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:${mute};">SWR PRM</p>
+    <p style="margin:6px 0 0;font-size:20px;line-height:26px;font-weight:700;color:${ink};">${label}</p>
+  </td>
+</tr>`;
+};
+
 const SITE = "https://prm-swr.vercel.app";
 
 const esc = (value: string) =>
@@ -21,6 +34,7 @@ export function campaignNewsletter(input: {
   category: string;
   goal?: string | number | null;
   imageUrl?: string | null;
+  headerColor?: string;
 }) {
   const title = input.title.trim();
   const description = input.description.trim();
@@ -35,10 +49,12 @@ export function campaignNewsletter(input: {
     .map((line) => `<p style="margin:0 0 14px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:#3f3f46;">${esc(line)}</p>`)
     .join("");
 
-  const text = [description, `Category: ${category}`, goalLabel ? `Fundraising goal: ${goalLabel}` : ""].filter(Boolean).join("\n\n");
+  const headerColor = /^#[0-9a-fA-F]{6}$/.test(input.headerColor || "") ? String(input.headerColor) : EVENT_COLOR_DEFAULT;
+  const contributeUrl = "https://www.swr-prm.app";
+  const text = [description, `Category: ${category}`, goalLabel ? `Fundraising goal: ${goalLabel}` : "", `Contribute now! ${contributeUrl}`].filter(Boolean).join("\n\n");
 
   const imageRow = image
-    ? `<tr><td style="padding:0;line-height:0;font-size:0;"><img src="${esc(image)}" alt="${esc(title)}" width="600" style="display:block;width:100%;max-width:600px;height:auto;border:0;" /></td></tr>`
+    ? `<tr><td style="padding:0;line-height:0;font-size:0;height:240px;overflow:hidden;"><img src="${esc(image)}" alt="${esc(title)}" width="600" height="240" style="display:block;width:100%;max-width:600px;height:240px;object-fit:cover;object-position:center;border:0;" /></td></tr>`
     : "";
 
   const goalRow = goalLabel
@@ -68,12 +84,7 @@ export function campaignNewsletter(input: {
   <tr>
     <td align="center" style="padding:28px 12px;">
       <table role="presentation" width="600" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width:100%;max-width:600px;background:#ffffff;">
-        <tr>
-          <td bgcolor="#111827" style="background:#111827;padding:22px 28px;font-family:Arial,Helvetica,sans-serif;">
-            <p style="margin:0;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#fdba74;">SWR PRM</p>
-            <p style="margin:8px 0 0;font-size:20px;line-height:26px;font-weight:700;color:#ffffff;">Contributor Campaign</p>
-          </td>
-        </tr>
+        ${emailBrandHeader("Contributor Campaign", headerColor)}
         ${imageRow}
         <tr>
           <td style="padding:28px 28px 8px;font-family:Arial,Helvetica,sans-serif;">
@@ -85,6 +96,11 @@ export function campaignNewsletter(input: {
           </td>
         </tr>
         ${goalRow}
+        <tr>
+          <td align="left" style="padding:4px 28px 28px;font-family:Arial,Helvetica,sans-serif;">
+            <a href="${contributeUrl}" style="display:inline-block;background:${headerColor};color:${headerInk(headerColor)};text-decoration:none;font-size:16px;font-weight:700;line-height:20px;padding:14px 28px;">Contribute now!</a>
+          </td>
+        </tr>
         <tr>
           <td bgcolor="#fafafa" style="padding:16px 28px 20px;background:#fafafa;border-top:1px solid #e4e4e7;font-family:Arial,Helvetica,sans-serif;">
             <p style="margin:0;font-size:12px;line-height:18px;color:#71717a;">SWR PRM · Sent by Asif · asif@adb.org</p>

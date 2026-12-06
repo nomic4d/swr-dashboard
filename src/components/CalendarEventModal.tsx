@@ -7,15 +7,17 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { format } from "date-fns";
-import { CalendarDays, MapPin, PencilLine, Phone, UserRound, Clock3, BedDouble, Navigation, Send, UserPlus, Loader2 } from "lucide-react";
+import { CalendarDays, MapPin, PencilLine, Phone, UserRound, Clock3, BedDouble, Navigation, Send, UserPlus, Loader2, Eye } from "lucide-react";
 import { toast } from "sonner";
-import { restrictedKeywords, themeForEvent } from "./CalendarView";
+import { restrictedKeywords, themeForEvent, eventPhoto } from "./CalendarView";
 import FizzySparks from "./FizzySparks";
 import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+import { calendarNewsletter } from "@/lib/calendarEmail";
+import { EVENT_COLOR_DEFAULT, EVENT_COLORS, headerInk, readThemeColor } from "@/lib/eventColors";
 
 type Member = { id: string; name: string; email?: string | null };
 
-const DETAIL_LABELS = ["Organizer Phone", "Location Link", "Departure Time", "Arrival Time", "Night Stay", "Category", "Timings", "Organizer"];
+const DETAIL_LABELS = ["Organizer Phone", "Location Link", "Departure Time", "Arrival Time", "Night Stay", "Category", "Timings", "Organizer", "Theme Color"];
 
 const readEventCopy = (event: any) => {
   const raw = typeof event?.description === "string" ? event.description : "";
@@ -67,6 +69,7 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
   const [newEmail, setNewEmail] = useState("");
   const [adding, setAdding] = useState(false);
   const [sending, setSending] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   useEffect(() => {
     if (!open) {
       setMembersOpen(false);
@@ -90,7 +93,10 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
   const allPicked = members.length > 0 && picked.length === members.length;
 
   const closeDialog = (next: boolean) => {
-    if (!next) setMembersOpen(false);
+    if (!next) {
+      setMembersOpen(false);
+      setPreviewOpen(false);
+    }
     onOpenChange(next);
   };
 
@@ -136,26 +142,34 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
       toast.error("The selected people do not have an email address");
       return;
     }
-    const subject = `Calendar: ${(form.title || event?.title || "Event").trim()}`;
-    const body = [
-      form.title || event?.title,
-      form.event_date ? `Date: ${form.event_date}` : "",
-      form.timings ? `Timings: ${form.timings}` : "",
-      form.location ? `Location: ${form.location}` : "",
-      form.departure_time ? `Departure: ${form.departure_time}` : "",
-      form.arrival_time ? `Arrival: ${form.arrival_time}` : "",
-      form.description ? form.description : "",
-    ].filter(Boolean).join("\n\n");
+    const letter = calendarNewsletter({
+      title: (form.title || event?.title || "Event").trim(),
+      category: form.category,
+      date: form.event_date ? format(new Date(`${String(form.event_date).slice(0, 10)}T12:00:00`), "MMMM d, yyyy") : "",
+      timings: form.timings,
+      location: form.location,
+      mapLink: form.location_link,
+      departure: form.departure_time,
+      arrival: form.arrival_time,
+      description: form.description,
+      organizer: form.organizer_name,
+      phone: form.organizer_phone,
+      nightStay: Boolean(form.is_night_stay),
+      imageUrl: eventPhoto({ title: form.title || event?.title, event_date: form.event_date, event_number: event?.event_number, month: event?.month }),
+      themeGradient: themeForEvent({ title: form.title || event?.title, event_number: event?.event_number }).gradient,
+      headerColor: /^#[0-9a-fA-F]{6}$/.test(form.theme_color || "") ? form.theme_color : EVENT_COLOR_DEFAULT,
+    });
+    const subject = `Calendar: ${letter.text.split("\n")[0] || "Event"}`;
     setSending(true);
     try {
-      const from = await sendAsAsifOutlook(subject, body, emails);
+      const from = await sendAsAsifOutlook(subject, letter.text, emails, letter.html);
       await fetch("/api/inbox", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "send",
           authorName: "Asif",
-          body: `${subject}\n\n${body}`,
+          body: `${subject}\n\n${letter.text}`,
           recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
         }),
       }).catch(() => null);
@@ -167,7 +181,7 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
       if (message !== "SENDER_OFF") {
         toast.error(message || "The email was not sent");
       } else {
-        downloadAsifOutlookFile(subject, body, emails);
+        downloadAsifOutlookFile(subject, letter.text, emails, letter.html);
         toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file.");
         setMembersOpen(false);
       }
@@ -177,9 +191,30 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
   };
 
   if (!event) return null;
+  const previewHtml = calendarNewsletter({
+    title: (form.title || event.title || "Event").trim(),
+    category: form.category,
+    date: form.event_date ? format(new Date(`${String(form.event_date).slice(0, 10)}T12:00:00`), "MMMM d, yyyy") : "",
+    timings: form.timings,
+    location: form.location,
+    mapLink: form.location_link,
+    departure: form.departure_time,
+    arrival: form.arrival_time,
+    description: form.description,
+    organizer: form.organizer_name,
+    phone: form.organizer_phone,
+    nightStay: Boolean(form.is_night_stay),
+    imageUrl: eventPhoto({ title: form.title || event.title, event_date: form.event_date, event_number: event.event_number, month: event.month }),
+    themeGradient: themeForEvent({ title: form.title || event.title, event_number: event.event_number }).gradient,
+    headerColor: /^#[0-9a-fA-F]{6}$/.test(form.theme_color || "") ? form.theme_color : EVENT_COLOR_DEFAULT,
+  }).html;
   const details = readEventCopy(event);
   const theme = themeForEvent(event);
   const Icon = theme.icon;
+  const pickedColor = /^#[0-9a-fA-F]{6}$/.test(form.theme_color || "") ? form.theme_color : EVENT_COLOR_DEFAULT;
+  const savedColor = readThemeColor(event);
+  const headerColor = isEditing ? pickedColor : savedColor;
+  const headerText = headerColor ? headerInk(headerColor) : "#ffffff";
   const dateStr = String(event.event_date || "").slice(0, 10);
   const today = format(new Date(), "yyyy-MM-dd");
   const when = dateStr ? format(new Date(`${dateStr}T12:00:00`), "MMMM d, yyyy") : "Date to be announced";
@@ -198,21 +233,33 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
 
   return (
     <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className={`overflow-hidden p-0 [&>button]:z-30 !top-[calc(50%-50px)] ${isEditing && membersOpen ? "max-w-6xl" : "max-w-3xl"}`}>
+      <DialogContent className={`flex max-h-[calc(100dvh-4.5rem)] w-[calc(100%-1rem)] flex-col overflow-hidden p-0 [&>button]:z-30 !top-1/2 ${previewOpen ? "max-w-2xl" : isEditing && membersOpen ? "max-w-6xl" : "max-w-3xl"}`}>
+        {previewOpen ? (
+          <div className="flex min-h-0 flex-1 flex-col bg-[#f4f4f5]">
+            <div className="border-b bg-white px-6 py-4">
+              <DialogTitle>Email preview</DialogTitle>
+            </div>
+            <iframe title="Calendar email preview" className="min-h-0 w-full flex-1 border-0 bg-[#f4f4f5]" srcDoc={previewHtml} />
+            <div className="border-t bg-white p-3">
+              <Button type="button" variant="outline" className="w-full" onClick={() => setPreviewOpen(false)}>Back to form</Button>
+            </div>
+          </div>
+        ) : (
+        <>
         {showSparks && <FizzySparks />}
-        <div className={`relative bg-gradient-to-br ${theme.gradient} px-6 py-5 text-white`}>
+        <div className={`relative shrink-0 px-6 py-5 ${headerColor ? "" : `bg-gradient-to-br ${theme.gradient} text-white`}`} style={headerColor ? { backgroundColor: headerColor, color: headerText } : undefined}>
           <div className="absolute -right-6 -top-8 opacity-20">
             <Icon className="h-32 w-32" strokeWidth={1.2} />
           </div>
           <DialogHeader className="relative space-y-2 text-left">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/80">{isEditing ? "Edit event" : (event.month || "Event")}</p>
-            <DialogTitle className="text-2xl text-white">{isEditing ? (form.title || event.title) : event.title}</DialogTitle>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] opacity-80">{isEditing ? "Edit event" : (event.month || "Event")}</p>
+            <DialogTitle className="text-2xl" style={{ color: headerText }}>{isEditing ? (form.title || event.title) : event.title}</DialogTitle>
             {!isEditing && (
-              <p className="text-sm font-medium text-white/90">{status}{dateStr ? ` · ${when}` : ""}</p>
+              <p className="text-sm font-medium opacity-90">{status}{dateStr ? ` · ${when}` : ""}</p>
             )}
           </DialogHeader>
         </div>
-        <div className={isEditing && membersOpen ? "grid md:grid-cols-[65%_35%]" : "space-y-4 p-6"}>
+        <div className={`min-h-0 flex-1 overflow-y-auto ${isEditing && membersOpen ? "grid md:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.8fr)]" : "space-y-4 p-6"}`}>
         {canManage && isEditing ? (
           <>
           <div className={`space-y-4 ${membersOpen ? "p-6" : ""}`}>
@@ -229,7 +276,15 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
                 <Input value={form.category || ""} onChange={(e) => onFormChange({ ...form, category: e.target.value })} placeholder="Category" />
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Header color</p>
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+                {EVENT_COLORS.map((color) => (
+                  <button key={color} type="button" aria-label={color} onClick={() => onFormChange({ ...form, theme_color: color })} className={`h-6 w-6 shrink-0 rounded-full border border-black/10 ${String(pickedColor).toLowerCase() === color.toLowerCase() ? "ring-2 ring-offset-2 ring-slate-900" : ""}`} style={{ backgroundColor: color }} />
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3 [@media(max-height:860px)]:!grid-cols-2">
               <div className="rounded-xl border bg-muted/40 p-3">
                 <CalendarDays className="mb-2 h-4 w-4 text-primary" />
                 <label className="mb-1 block text-[11px] uppercase tracking-wide text-muted-foreground">Date</label>
@@ -270,8 +325,11 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
                 </div>
               </div>
             </div>
-            <div className="flex flex-nowrap items-center justify-end gap-2">
+            <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 bg-background py-2">
               <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={onCancelEdit}>Cancel</Button>
+              <Button type="button" variant="outline" className="shrink-0 gap-2 whitespace-nowrap" onClick={() => setPreviewOpen(true)}>
+                <Eye className="h-4 w-4" /> Preview
+              </Button>
               <Button type="button" className="shrink-0 gap-2 whitespace-nowrap bg-orange-500 text-white hover:bg-orange-600" onClick={() => setMembersOpen(true)}>
                 <Send className="h-4 w-4" /> Send Calendar notification to team
               </Button>
@@ -370,6 +428,8 @@ const CalendarEventModal = ({ event, open, onOpenChange, canManage, isEditing, f
           </div>
         )}
         </div>
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -47,6 +47,8 @@ const Auth = () => {
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw error;
+      localStorage.setItem("pw-reminder-dismissed", "1");
+      localStorage.setItem("pw-reminder-seen", "1");
       toast.success("Password updated successfully");
       setResetMode(false);
       navigate("/auth");
