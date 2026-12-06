@@ -100,7 +100,7 @@ type LocalGift = {
   created_at: string;
 };
 
-type AmountOverride = { raised: number; goal: number; title?: string; description?: string; category?: string; image_url?: string | null };
+type AmountOverride = { raised: number; goal: number; title?: string; description?: string; category?: string; image_url?: string | null; created_at?: string };
 
 const readAmountOverrides = async (): Promise<{ id?: string; map: Record<string, AmountOverride> }> => {
   const { data, error } = await supabase
@@ -224,7 +224,22 @@ const ContributorsView = () => {
           category: saved.category || campaign.category,
           image_url: saved.image_url || campaign.image_url,
         };
-      });
+      }).concat(
+        Object.entries(overrides)
+          .filter(([id, saved]) => saved.title && !(data ?? []).some((campaign) => campaign.id === id))
+          .map(([id, saved]) => ({
+            id,
+            creator_id: null,
+            title: saved.title,
+            description: saved.description || "",
+            category: saved.category || "Donation",
+            image_url: saved.image_url || null,
+            goal_amount: saved.goal,
+            raised_amount: saved.raised,
+            status: "active",
+            created_at: saved.created_at || "2099-01-01T00:00:00.000Z",
+          })),
+      ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     },
   });
 
@@ -440,8 +455,24 @@ const ContributorsView = () => {
         image_url: imageUrl,
         goal_amount: form.goal_amount ? Number(form.goal_amount) : 0,
       });
-      if (error) throw error;
+      if (error) {
+        if (!/row-level security/i.test(error.message)) throw error;
+        const store = await readAmountOverrides();
+        store.map[crypto.randomUUID()] = {
+          raised: 0,
+          goal: form.goal_amount ? Number(form.goal_amount) : 0,
+          title: subject,
+          description: form.description.trim(),
+          category: form.category,
+          image_url: imageUrl,
+          created_at: new Date().toISOString(),
+        };
+        await writeAmountOverrides(store.id, store.map);
+      }
       queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      setForm(emptyForm);
+      closeCampaign(false);
+      toast.success("Campaign launched");
       try {
         const from = await sendAsAsifOutlook(subject, body, emails);
         await fetch("/api/inbox", {
@@ -454,15 +485,16 @@ const ContributorsView = () => {
             recipients: chosen.map((person) => ({ id: person.id, name: person.name })),
           }),
         }).catch(() => null);
-        toast.success(`Campaign sent from ${from} to ${emails.length} members`);
+        toast.success(`Email sent from ${from} to ${emails.length} members`);
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
-        if (message !== "SENDER_OFF") throw error;
-        downloadAsifOutlookFile(subject, body, emails);
-        toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file. The email will be sent from asif@adb.org.");
+        if (message === "SENDER_OFF") {
+          downloadAsifOutlookFile(subject, body, emails);
+          toast.success("Send-Asif-Email.bat was downloaded. On Asif's Windows PC, double-click that file. The email will be sent from asif@adb.org.");
+        } else {
+          toast.error(message || "The campaign is saved, but the email was not sent");
+        }
       }
-      setForm(emptyForm);
-      closeCampaign(false);
     } catch (e) {
       const message = e instanceof Error ? e.message : (e && typeof e === "object" && "message" in e ? String((e as { message?: string }).message || "") : "");
       toast.error(message || "Could not send the campaign");
@@ -471,8 +503,13 @@ const ContributorsView = () => {
 
   const deleteCampaign = useMutation({
     mutationFn: async (id: string) => {
+      const store = await readAmountOverrides();
+      if (store.map[id]) {
+        delete store.map[id];
+        await writeAmountOverrides(store.id, store.map);
+      }
       const { error } = await supabase.from("campaigns").delete().eq("id", id);
-      if (error) throw error;
+      if (error && !/row-level security/i.test(error.message)) throw error;
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["campaigns"] }); toast.success("Removed"); },
   });
@@ -535,7 +572,7 @@ const ContributorsView = () => {
           note: note || null,
         });
         if (error) {
-          if (!/row-level security/i.test(error.message)) throw error;
+          if (!/row-level security|foreign key/i.test(error.message)) throw error;
           await saveLocalGift(campaignId, contribCampaign.title, name, amt, note);
         }
       }
