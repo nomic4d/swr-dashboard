@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, type LucideIcon } from "lucide-react";
+import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, Check, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { assertUploadQuota, rememberUpload } from "@/lib/uploadQuota";
 import { useAuth } from "@/hooks/useAuth";
@@ -190,6 +190,10 @@ const ContributorsView = () => {
   const [recordMonth, setRecordMonth] = useState(11);
   const [recordSort, setRecordSort] = useState<(typeof RECORD_SORTS)[number]["id"]>("newest");
   const [recordSearch, setRecordSearch] = useState("");
+  const [donorList, setDonorList] = useState<"pending" | "approved">("pending");
+  const [approvedIds, setApprovedIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("swr-approved-donations") || "[]"); } catch { return []; }
+  });
   const [myContribute, setMyContribute] = useState(false);
 
   // Contribute dialog
@@ -660,6 +664,26 @@ const ContributorsView = () => {
     }
   };
 
+  const approveDonation = (id: string) => {
+    setApprovedIds((current) => {
+      if (current.includes(id)) return current;
+      const next = [...current, id];
+      localStorage.setItem("swr-approved-donations", JSON.stringify(next));
+      return next;
+    });
+  };
+  const isTodayDonation = (value: string) => {
+    const date = new Date(value);
+    const now = new Date();
+    return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  };
+  const pendingDonations = contributions.filter((row) => {
+    if (approvedIds.includes(row.id)) return false;
+    const name = donorName(row.contributor_name, staffTable).toLowerCase();
+    if (name.includes("hussain")) return true;
+    return name.startsWith("asif") && isTodayDonation(row.created_at);
+  });
+  const approvedDonations = contributions.filter((row) => approvedIds.includes(row.id));
   const medalColor = (i: number) =>
     i === 0 ? "text-yellow-500" : i === 1 ? "text-slate-400" : i === 2 ? "text-amber-700" : "text-muted-foreground";
 
@@ -898,25 +922,73 @@ const ContributorsView = () => {
         </TabsContent>
 
         <TabsContent value="recent" className="mt-4">
-          {contributions.length === 0 ? (
-            <div className="glass-card rounded-xl p-12 text-center text-muted-foreground">
-              <HandHeart className="h-10 w-10 mx-auto mb-3 opacity-40" />
-              <p>No contributions logged yet.</p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {contributions.slice(0, 30).map((c, i) => {
-                const camp = c.campaigns as { title: string } | null;
-                return (
-                  <div key={c.id} className="glass-card rounded-lg p-3 flex items-center justify-between animate-slide-up" style={{ animationDelay: `${i * 25}ms` }}>
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donorName(c.contributor_name, staffTable).slice(0, 1)}</span>
-                      <div className="min-w-0">
-                        <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
-                        <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{c.note ? ` · ${c.note}` : ""}</p>
+          <div className="mb-3 flex gap-2">
+            <button type="button" onClick={() => setDonorList("pending")} className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${donorList === "pending" ? "bg-orange-500 text-white" : "bg-muted text-muted-foreground"}`}>Pending</button>
+            <button type="button" onClick={() => setDonorList("approved")} className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium ${donorList === "approved" ? "bg-emerald-600 text-white" : "bg-muted text-muted-foreground"}`}>Approve</button>
+          </div>
+          {donorList === "pending" ? (
+            pendingDonations.length === 0 ? (
+              <div className="glass-card rounded-xl p-12 text-center text-muted-foreground">
+                <HandHeart className="h-10 w-10 mx-auto mb-3 opacity-40" />
+                <p>No donations are waiting for approval.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pendingDonations.map((c, i) => {
+                  const camp = c.campaigns as { title: string } | null;
+                  const proof = String(c.note || "");
+                  const proofUrl = proof.match(/https?:\/\/\S+/)?.[0];
+                  const noteText = proof.replace(/Payment evidence:\s*https?:\/\/\S+/i, "Payment evidence").trim();
+                  return (
+                    <div key={c.id} className="glass-card rounded-lg p-3 flex items-center justify-between gap-3 animate-slide-up" style={{ animationDelay: `${i * 25}ms` }}>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">{donorName(c.contributor_name, staffTable).slice(0, 1)}</span>
+                        <div className="min-w-0">
+                          <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
+                          <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}{noteText ? ` · ${noteText}` : ""}</p>
+                          {proofUrl && <a href={proofUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-orange-600">View payment screenshot</a>}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <div className="text-right">
+                          <p className="font-semibold text-primary">PKR {Number(c.amount).toLocaleString()}</p>
+                          <p className="text-[10px] text-muted-foreground">{new Date(c.created_at).toLocaleDateString()}</p>
+                        </div>
+                        {canEditAmounts && (
+                          <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => approveDonation(c.id)}>Approve</Button>
+                        )}
                       </div>
                     </div>
-                    <div className="text-right shrink-0 ml-3">
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="space-y-2">
+              {leaderboard.map((donor) => (
+                <div key={donor.name} className="glass-card rounded-lg p-3 flex items-center justify-between">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-4 w-4" /></span>
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">{donor.name}</p>
+                      <p className="text-xs text-muted-foreground">{donor.count} contribution{donor.count > 1 ? "s" : ""} · Top donor</p>
+                    </div>
+                  </div>
+                  <p className="font-semibold text-primary">PKR {donor.total.toLocaleString()}</p>
+                </div>
+              ))}
+              {approvedDonations.map((c) => {
+                const camp = c.campaigns as { title: string } | null;
+                return (
+                  <div key={c.id} className="glass-card rounded-lg p-3 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Check className="h-4 w-4" /></span>
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground">{donorName(c.contributor_name, staffTable)}</p>
+                        <p className="text-xs text-muted-foreground truncate">to {camp?.title || "—"}</p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
                       <p className="font-semibold text-primary">PKR {Number(c.amount).toLocaleString()}</p>
                       <p className="text-[10px] text-muted-foreground">{new Date(c.created_at).toLocaleDateString()}</p>
                     </div>
