@@ -17,6 +17,7 @@ describe("upload quota", () => {
   it("gives asif and managers unlimited space", () => {
     expect(quotaForEmail("asif@adb.org")).toBe(ASIF_QUOTA_BYTES);
     expect(quotaForEmail("asif.turangzai@adb.org")).toBe(ASIF_QUOTA_BYTES);
+    expect(quotaForEmail("manager@organization.org")).toBe(USER_QUOTA_BYTES);
     expect(quotaForEmail("manager@organization.org", "manager")).toBe(ASIF_QUOTA_BYTES);
     expect(Number.isFinite(quotaForEmail("asif@adb.org"))).toBe(false);
     expect(exceedsQuota(500 * 1024 * 1024, 500 * 1024 * 1024, 0, quotaForEmail("Asif@adb.org"))).toBe(false);

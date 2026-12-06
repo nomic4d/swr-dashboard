@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { QUOTA_MESSAGE, exceedsQuota, quotaForEmail } from "@/lib/uploadLimit";
+import { getPortalRole } from "@/pages/portalUtils";
 
 export { QUOTA_MESSAGE, exceedsQuota, quotaForEmail };
 
@@ -60,7 +61,7 @@ export async function getUsedBytes(userId: string) {
 export async function assertUploadQuota(userId: string, incomingBytes: number, replaceBytes = 0) {
   const { data } = await supabase.auth.getUser();
   const sessionUser = data.user ?? (await supabase.auth.getSession()).data.session?.user;
-  const quota = quotaForEmail(sessionUser?.email, sessionUser?.user_metadata?.role as string | undefined);
+  const quota = quotaForEmail(sessionUser?.email, getPortalRole(sessionUser?.email, sessionUser?.user_metadata?.role as string | undefined));
   if (!Number.isFinite(quota)) return;
   const used = await getUsedBytes(userId);
   if (exceedsQuota(used, incomingBytes, replaceBytes, quota)) {

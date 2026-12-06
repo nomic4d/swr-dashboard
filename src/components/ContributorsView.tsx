@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Plus, Heart, Trash2, Loader2, Lock, Trophy, HandHeart, Medal, Pencil, Send, UserPlus, Users, HandCoins, TreePine, GraduationCap, HeartPulse, Siren, Handshake, LayoutGrid, AlertTriangle, Paperclip, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
-import { assertUploadQuota, QUOTA_MESSAGE, rememberUpload } from "@/lib/uploadQuota";
+import { assertUploadQuota, rememberUpload } from "@/lib/uploadQuota";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "react-router-dom";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
@@ -423,7 +423,6 @@ const ContributorsView = () => {
     try {
       let imageUrl: string | null = null;
       if (form.file) {
-        await assertUploadQuota(user.id, form.file.size);
         const ext = form.file.name.split(".").pop();
         const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabase.storage.from("campaign-images").upload(path, form.file);
@@ -587,7 +586,6 @@ const ContributorsView = () => {
     try {
       let imageUrl = editForm.image || null;
       if (editForm.file) {
-        await assertUploadQuota(user.id, editForm.file.size);
         const ext = editForm.file.name.split(".").pop();
         const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
         const { error } = await supabase.storage.from("campaign-images").upload(path, editForm.file);
