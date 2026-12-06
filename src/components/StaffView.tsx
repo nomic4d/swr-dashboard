@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { uploadPublicFile } from "@/lib/blobUpload";
 import { Plus, Phone, Trash2, UserCheck, UserX, Mail, Send, User as UserIcon, Upload, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -76,11 +77,7 @@ const StaffView = () => {
       let avatar_url: string | null = null;
       if (avatarFile) {
         if (avatarFile.size > quotaForEmail(user?.email, user?.user_metadata?.role)) throw new Error(QUOTA_MESSAGE);
-        const ext = avatarFile.name.split(".").pop();
-        const path = `${crypto.randomUUID()}.${ext}`;
-        const { error: upErr } = await supabase.storage.from("staff-avatars").upload(path, avatarFile);
-        if (upErr) throw upErr;
-        avatar_url = supabase.storage.from("staff-avatars").getPublicUrl(path).data.publicUrl;
+        avatar_url = await uploadPublicFile(avatarFile);
       }
       const { error } = await supabase.from("staff").insert({
         name, phone_number: phone, email: email || null, department: department || null, avatar_url,

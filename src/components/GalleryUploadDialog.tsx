@@ -8,6 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { uploadPublicFile } from "@/lib/blobUpload";
 import { assertUploadQuota, QUOTA_MESSAGE, rememberUpload } from "@/lib/uploadQuota";
 import { Upload, X, Image, Video, Loader2, CheckCircle2, AlertCircle, Film } from "lucide-react";
 
@@ -151,32 +152,14 @@ const GalleryUploadDialog = ({ open, onOpenChange, events, albumId, defaultEvent
         setFiles((prev) => prev.map((f) => f.id === fileItem.id ? { ...f, status: "uploading" as const } : f));
 
         try {
-          const ext = fileItem.file.name.split(".").pop();
-          const albumFolder = albumId || "no-album";
-          const path = `${user.id}/${albumFolder}/${fileItem.id}.${ext}`;
-
-          const { error: upErr } = await supabase.storage.from("event-media").upload(path, fileItem.file, {
-            cacheControl: "3600",
-            upsert: true,
-          });
-          if (upErr) throw upErr;
+          const publicUrl = await uploadPublicFile(fileItem.file);
           await rememberUpload(user.id, fileItem.file.size);
-
-          const { data: { publicUrl } } = supabase.storage.from("event-media").getPublicUrl(path);
           const mediaType = fileItem.file.type.startsWith("video") ? "video" : "image";
 
           let thumbnailUrl: string | null = null;
           if (fileItem.thumbnailFile) {
-            const thumbExt = fileItem.thumbnailFile.name.split(".").pop();
-            const thumbPath = `${user.id}/${albumFolder}/${fileItem.id}_thumb.${thumbExt}`;
-            const { error: thumbErr } = await supabase.storage.from("event-media").upload(thumbPath, fileItem.thumbnailFile, {
-              cacheControl: "3600",
-              upsert: true,
-            });
-            if (!thumbErr) {
-              thumbnailUrl = supabase.storage.from("event-media").getPublicUrl(thumbPath).data.publicUrl;
-              await rememberUpload(user.id, fileItem.thumbnailFile.size);
-            }
+            thumbnailUrl = await uploadPublicFile(fileItem.thumbnailFile);
+            await rememberUpload(user.id, fileItem.thumbnailFile.size);
           }
 
           const { error: insErr } = await supabase.from("event_media").insert({

@@ -17,6 +17,7 @@ import { Link } from "react-router-dom";
 import { DUMMY_DONORS } from "@/data/dummyDonors";
 import { canAccessManager, getPortalRole } from "@/pages/portalUtils";
 import { downloadAsifOutlookFile, sendAsAsifOutlook } from "@/lib/asifMail";
+import { uploadPublicFile } from "@/lib/blobUpload";
 import { jsPDF } from "jspdf";
 
 type Member = { id: string; name: string; email?: string | null };
@@ -88,6 +89,7 @@ const campaignThumbnail = (campaign: { title?: string | null; category?: string 
   return CAMPAIGN_THUMBS.find((item) => item.match.test(text))?.src || "";
 };
 const AMOUNT_STORE_TITLE = "campaign amount overrides meeting";
+const HIDDEN_TEMPLATES = "__hidden_templates";
 const GIFT_STORE_TITLE = "campaign contribution notes";
 const LOCAL_CHRISTMAS = "local-christmas";
 
@@ -232,7 +234,7 @@ const ContributorsView = () => {
         };
       }).concat(
         Object.entries(overrides)
-          .filter(([id, saved]) => saved.title && !(data ?? []).some((campaign) => campaign.id === id))
+          .filter(([id, saved]) => id !== HIDDEN_TEMPLATES && saved.title && !(data ?? []).some((campaign) => campaign.id === id))
           .map(([id, saved]) => ({
             id,
             creator_id: null,
@@ -246,6 +248,14 @@ const ContributorsView = () => {
             created_at: saved.created_at || "2099-01-01T00:00:00.000Z",
           })),
       ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    },
+  });
+
+  const { data: hiddenTemplates = [] } = useQuery({
+    queryKey: ["hidden-templates"],
+    queryFn: async () => {
+      const store = await readAmountOverrides();
+      return String(store.map[HIDDEN_TEMPLATES]?.description || "").split(",").map((item) => item.trim()).filter(Boolean);
     },
   });
 
@@ -545,12 +555,8 @@ const ContributorsView = () => {
     try {
       let imageUrl: string | null = null;
       if (form.file) {
-        const ext = form.file.name.split(".").pop();
-        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage.from("campaign-images").upload(path, form.file);
-        if (error) throw error;
+        imageUrl = await uploadPublicFile(form.file);
         await rememberUpload(user.id, form.file.size);
-        imageUrl = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
       } else if (form.templateImage) {
         imageUrl = form.templateImage;
       }
@@ -618,7 +624,17 @@ const ContributorsView = () => {
       const { error } = await supabase.from("campaigns").delete().eq("id", id);
       if (error && !/row-level security/i.test(error.message)) throw error;
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["campaigns"] }); toast.success("Removed"); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["campaigns"] }); toast.success("Campaign removed"); },
+  });
+
+  const hideTemplate = useMutation({
+    mutationFn: async (key: string) => {
+      const store = await readAmountOverrides();
+      const current = String(store.map[HIDDEN_TEMPLATES]?.description || "").split(",").map((item) => item.trim()).filter(Boolean);
+      store.map[HIDDEN_TEMPLATES] = { raised: 0, goal: 0, description: [...new Set([...current, key])].join(",") };
+      await writeAmountOverrides(store.id, store.map);
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["hidden-templates"] }); toast.success("Campaign removed"); },
   });
 
   const saveLocalGift = async (campaignId: string, title: string, name: string, amount: number, note: string) => {
@@ -655,12 +671,8 @@ const ContributorsView = () => {
       let note = contribForm.note.trim();
       if (contribForm.receipt) {
         await assertUploadQuota(user.id, contribForm.receipt.size);
-        const ext = contribForm.receipt.name.split(".").pop() || "png";
-        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage.from("campaign-images").upload(path, contribForm.receipt);
-        if (error) throw error;
+        const url = await uploadPublicFile(contribForm.receipt);
         await rememberUpload(user.id, contribForm.receipt.size);
-        const url = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
         note = [note, `Payment evidence: ${url}`].filter(Boolean).join("\n");
       }
       let campaignId = contribCampaign.id;
@@ -730,12 +742,8 @@ const ContributorsView = () => {
     try {
       let imageUrl = editForm.image || null;
       if (editForm.file) {
-        const ext = editForm.file.name.split(".").pop();
-        const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
-        const { error } = await supabase.storage.from("campaign-images").upload(path, editForm.file);
-        if (error) throw error;
+        imageUrl = await uploadPublicFile(editForm.file);
         await rememberUpload(user.id, editForm.file.size);
-        imageUrl = supabase.storage.from("campaign-images").getPublicUrl(path).data.publicUrl;
       }
       const changes = {
         title: editForm.title.trim(),
@@ -910,7 +918,7 @@ const ContributorsView = () => {
 
         <TabsContent value="campaigns" className="mt-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {!campaigns.some((c) => /christmas|xmas/i.test(c.title || "")) && (
+              {!hiddenTemplates.includes("christmas") && !campaigns.some((c) => /christmas|xmas/i.test(c.title || "")) && (
                 <div className="glass-card flex flex-col overflow-hidden rounded-xl">
                   <img src={CHRISTMAS_TEMPLATE.image} alt={CHRISTMAS_TEMPLATE.title} className="h-40 w-full object-cover" />
                   <div className="flex flex-1 flex-col space-y-2 p-4">
@@ -937,6 +945,11 @@ const ContributorsView = () => {
                         <Button size="sm" variant="outline" className="w-full gap-2"><Lock className="h-3.5 w-3.5" /> Sign in to contribute</Button>
                       </Link>
                     )}
+                    {canEditAmounts && (
+                      <Button type="button" size="sm" variant="outline" className="w-full gap-2 border-red-200 text-red-600 hover:bg-red-50" onClick={() => hideTemplate.mutate("christmas")}>
+                        <Trash2 className="h-4 w-4" /> Remove campaign
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -951,11 +964,6 @@ const ContributorsView = () => {
                     <div className="p-4 space-y-2 flex-1 flex flex-col">
                       <div className="flex items-center justify-between">
                         <span className="text-xs bg-secondary text-secondary-foreground px-2 py-0.5 rounded-full">{c.category}</span>
-                        {user?.id === c.creator_id && (
-                          <button onClick={() => deleteCampaign.mutate(c.id)} className="text-muted-foreground hover:text-destructive">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
                       </div>
                       <h3 className="font-bold text-lg text-foreground">{c.title}</h3>
                       <p className="text-sm text-muted-foreground line-clamp-3 flex-1">{c.description}</p>
@@ -990,6 +998,11 @@ const ContributorsView = () => {
                         <Link to="/auth" className="mt-2">
                           <Button size="sm" variant="outline" className="w-full gap-2"><Lock className="h-3.5 w-3.5" /> Sign in to contribute</Button>
                         </Link>
+                      )}
+                      {canEditAmounts && (
+                        <Button type="button" size="sm" variant="outline" className="w-full gap-2 border-red-200 text-red-600 hover:bg-red-50" onClick={() => deleteCampaign.mutate(c.id)}>
+                          <Trash2 className="h-4 w-4" /> Remove campaign
+                        </Button>
                       )}
                     </div>
                   </div>
