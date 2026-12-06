@@ -1,5 +1,5 @@
 export const USER_QUOTA_BYTES = 5 * 1024 * 1024;
-export const ASIF_QUOTA_BYTES = 100 * 1024 * 1024;
+export const ASIF_QUOTA_BYTES = Number.POSITIVE_INFINITY;
 export const QUOTA_MESSAGE = "Contact system admin to upgrade your space.";
 
 const QUOTA_BY_EMAIL: Record<string, number> = {

@@ -14,9 +14,10 @@ describe("upload quota", () => {
     expect(exceedsQuota(USER_QUOTA_BYTES, 1024 * 1024, USER_QUOTA_BYTES)).toBe(false);
   });
 
-  it("gives asif@adb.org 100 MB", () => {
+  it("gives asif@adb.org unlimited space", () => {
     expect(quotaForEmail("asif@adb.org")).toBe(ASIF_QUOTA_BYTES);
-    expect(exceedsQuota(0, 80 * 1024 * 1024, 0, quotaForEmail("Asif@adb.org"))).toBe(false);
+    expect(Number.isFinite(quotaForEmail("asif@adb.org"))).toBe(false);
+    expect(exceedsQuota(500 * 1024 * 1024, 500 * 1024 * 1024, 0, quotaForEmail("Asif@adb.org"))).toBe(false);
     expect(exceedsQuota(0, 80 * 1024 * 1024)).toBe(true);
   });
 });

@@ -163,7 +163,7 @@ const StaffView = () => {
                   <Label className="text-xs text-muted-foreground">Profile Picture (optional)</Label>
                   <label className="mt-1 flex items-center gap-2 px-3 py-2 rounded-md border border-input bg-background hover:bg-accent cursor-pointer text-sm">
                     <Upload className="h-4 w-4" />
-                    <span>{avatarFile ? avatarFile.name : `Choose image (${quotaForEmail(user?.email) / (1024 * 1024)} MB max)`}</span>
+                    <span>{avatarFile ? avatarFile.name : `Choose image (${Number.isFinite(quotaForEmail(user?.email)) ? `${quotaForEmail(user?.email) / (1024 * 1024)} MB max` : "Unlimited"})`}</span>
                     <input type="file" accept="image/*" className="hidden" onChange={(e) => {
                       const file = e.target.files?.[0] ?? null;
                       if (file && file.size > quotaForEmail(user?.email)) {
