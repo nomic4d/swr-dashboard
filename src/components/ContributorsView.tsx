@@ -986,7 +986,7 @@ const ContributorsView = () => {
                 <DialogTitle>{previewOpen ? "Email preview" : "New Campaign"}</DialogTitle>
               </DialogHeader>
               {previewOpen ? (
-                <div className="flex min-h-0 flex-1 flex-col bg-[#f4f4f5]">
+                <div className="flex h-[58vh] min-h-[460px] flex-col bg-[#f4f4f5]">
                   <iframe title="Campaign email preview" className="min-h-0 w-full flex-1 border-0 bg-[#f4f4f5]" srcDoc={previewHtml} />
                   <div className="border-t bg-white p-3">
                     <Button type="button" variant="outline" className="w-full" onClick={() => setPreviewOpen(false)}>Back to form</Button>
